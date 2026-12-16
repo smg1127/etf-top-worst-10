@@ -1,5 +1,294 @@
 {
- "generated_at": null,
- "kr": null,
- "us": null
+ "kr": {
+  "ref_date": "2026-12-16",
+  "target_date": "2026-12-09",
+  "n_traded": 1121,
+  "n_new": 4,
+  "n_leveraged": 94,
+  "n_final": 1023,
+  "top": [
+   {
+    "rank": 1,
+    "ticker": "479620",
+    "name": "SOL 미국AI반도체칩메이커",
+    "ret": 9.62
+   },
+   {
+    "rank": 2,
+    "ticker": "0238F0",
+    "name": "KODEX 미국AI메모리TOP2플러스",
+    "ret": 8.98
+   },
+   {
+    "rank": 3,
+    "ticker": "0053L0",
+    "name": "TIGER 차이나휴머노이드로봇",
+    "ret": 8.91
+   },
+   {
+    "rank": 4,
+    "ticker": "0185L0",
+    "name": "TIME 글로벌휴머노이드로봇산업액티브",
+    "ret": 8.74
+   },
+   {
+    "rank": 5,
+    "ticker": "494340",
+    "name": "ACE 글로벌AI맞춤형반도체",
+    "ret": 8.56
+   },
+   {
+    "rank": 6,
+    "ticker": "0048K0",
+    "name": "KODEX 차이나휴머노이드로봇",
+    "ret": 8.48
+   },
+   {
+    "rank": 7,
+    "ticker": "0173Y0",
+    "name": "KODEX 미국AI광통신네트워크",
+    "ret": 8.43
+   },
+   {
+    "rank": 8,
+    "ticker": "0207G0",
+    "name": "SOL 우주항공밸류체인",
+    "ret": 8.42
+   },
+   {
+    "rank": 9,
+    "ticker": "0271B0",
+    "name": "TIGER 글로벌LLM액티브",
+    "ret": 8.17
+   },
+   {
+    "rank": 10,
+    "ticker": "457480",
+    "name": "ACE 테슬라밸류체인액티브",
+    "ret": 7.75
+   }
+  ],
+  "worst": [
+   {
+    "rank": 1,
+    "ticker": "091170",
+    "name": "KODEX 은행",
+    "ret": -12.86
+   },
+   {
+    "rank": 2,
+    "ticker": "091220",
+    "name": "TIGER 은행",
+    "ret": -12.66
+   },
+   {
+    "rank": 3,
+    "ticker": "484880",
+    "name": "SOL 금융지주플러스고배당",
+    "ret": -12.38
+   },
+   {
+    "rank": 4,
+    "ticker": "466940",
+    "name": "TIGER 은행고배당플러스TOP10",
+    "ret": -11.95
+   },
+   {
+    "rank": 5,
+    "ticker": "284980",
+    "name": "RISE 200금융",
+    "ret": -11.77
+   },
+   {
+    "rank": 6,
+    "ticker": "0089D0",
+    "name": "KODEX 금융고배당TOP10",
+    "ret": -11.46
+   },
+   {
+    "rank": 7,
+    "ticker": "139270",
+    "name": "TIGER 200 금융",
+    "ret": -11.3
+   },
+   {
+    "rank": 8,
+    "ticker": "498410",
+    "name": "KODEX 금융고배당TOP10타겟위클리커버드콜",
+    "ret": -10.98
+   },
+   {
+    "rank": 9,
+    "ticker": "0154F0",
+    "name": "WON 초대형IB&금융지주",
+    "ret": -10.32
+   },
+   {
+    "rank": 10,
+    "ticker": "0189Z0",
+    "name": "DAISHIN 금융&지주고배당",
+    "ret": -9.62
+   }
+  ],
+  "updated_at": "2026-12-17T07:47:50+09:00",
+  "stale": false,
+  "error": null
+ },
+ "us": {
+  "ref_date": "2026-12-16",
+  "target_date": "2026-12-09",
+  "n_listed": 5900,
+  "n_leveraged": 841,
+  "n_new": 38,
+  "n_final": 4621,
+  "n_cap_unknown": 3,
+  "top": [
+   {
+    "rank": 1,
+    "ticker": "VIXY",
+    "name": "VIX Short-Term Futures ETF",
+    "ret": 11.58,
+    "cap": 87203824.0
+   },
+   {
+    "rank": 2,
+    "ticker": "LYTE",
+    "name": "Roundhill Photonics & Optics ETF",
+    "ret": 6.95,
+    "cap": 125189904.0
+   },
+   {
+    "rank": 3,
+    "ticker": "UNG",
+    "name": "United States Natural Gas Fund LP",
+    "ret": 5.6,
+    "cap": 455838144.0
+   },
+   {
+    "rank": 4,
+    "ticker": "HUMN",
+    "name": "Roundhill Humanoid Robotics ETF",
+    "ret": 4.78,
+    "cap": 84093456.0
+   },
+   {
+    "rank": 5,
+    "ticker": "FOTO",
+    "name": "Tuttle Capital Pure Play Photonics ETF",
+    "ret": 4.18,
+    "cap": 77390248.0
+   },
+   {
+    "rank": 6,
+    "ticker": "SMHX",
+    "name": "VanEck Fabless Semiconductor ETF",
+    "ret": 3.93,
+    "cap": 191492720.0
+   },
+   {
+    "rank": 7,
+    "ticker": "LAZR",
+    "name": "Tema Photonics & Optical ETF",
+    "ret": 3.92,
+    "cap": 126411192.0
+   },
+   {
+    "rank": 8,
+    "ticker": "HXF",
+    "name": "Mast HedgeIndex Managed Futures Strategy ETF",
+    "ret": 3.41,
+    "cap": 61279388.0
+   },
+   {
+    "rank": 9,
+    "ticker": "TAIL",
+    "name": "Cambria Tail Risk ETF",
+    "ret": 3.4,
+    "cap": 169571440.0
+   },
+   {
+    "rank": 10,
+    "ticker": "AHLT",
+    "name": "AHL Trend ETF",
+    "ret": 3.25,
+    "cap": 170091936.0
+   }
+  ],
+  "worst": [
+   {
+    "rank": 1,
+    "ticker": "COMT",
+    "name": "iShares GSCI Commodity Dynamic Roll Strategy ETF",
+    "ret": -38.26,
+    "cap": 1235249150.0
+   },
+   {
+    "rank": 2,
+    "ticker": "MKOR",
+    "name": "Matthews Korea Active ETF",
+    "ret": -27.45,
+    "cap": 111232528.0
+   },
+   {
+    "rank": 3,
+    "ticker": "FTGC",
+    "name": "First Trust Global Tactical Commodity Strategy Fund",
+    "ret": -26.13,
+    "cap": 3059398910.0
+   },
+   {
+    "rank": 4,
+    "ticker": "HGER",
+    "name": "Harbor Commodity All-Weather Strategy ETF",
+    "ret": -24.54,
+    "cap": 3915911420.0
+   },
+   {
+    "rank": 5,
+    "ticker": "MSTY",
+    "name": "YieldMax MSTR Option Income Strategy ETF",
+    "ret": -21.83,
+    "cap": 579929280.0
+   },
+   {
+    "rank": 6,
+    "ticker": "CMDY",
+    "name": "iShares Bloomberg Roll Select Commodity Strategy ETF",
+    "ret": -21.66,
+    "cap": 664177730.0
+   },
+   {
+    "rank": 7,
+    "ticker": "MINV",
+    "name": "Matthews Asia Innovators Active ETF",
+    "ret": -21.34,
+    "cap": 151537632.0
+   },
+   {
+    "rank": 8,
+    "ticker": "BWET",
+    "name": "Breakwave Tanker Shipping ETF",
+    "ret": -20.87,
+    "cap": 128192304.0
+   },
+   {
+    "rank": 9,
+    "ticker": "BIDD",
+    "name": "iShares International Dividend Active ETF",
+    "ret": -20.73,
+    "cap": 357268160.0
+   },
+   {
+    "rank": 10,
+    "ticker": "NRR",
+    "name": "Common Shares of Beneficial Interest of Bitwise NEAR ETF",
+    "ret": -19.94,
+    "cap": 58507240.0
+   }
+  ],
+  "updated_at": "2026-12-17T07:49:36+09:00",
+  "stale": false,
+  "error": null
+ },
+ "generated_at": "2026-12-17T07:49:36+09:00"
 }
