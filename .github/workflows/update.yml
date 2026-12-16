@@ -1,0 +1,56 @@
+name: Update ETF data
+
+on:
+  schedule:
+    # 국내: 평일 한국시간 16:20 (장 마감 후)  = UTC 07:20
+    - cron: "20 7 * * 1-5"
+    # 미국: 한국시간 화~토 07:30 (미국장 마감 후, 서머타임 여부와 무관)  = UTC 22:30 월~금
+    - cron: "30 22 * * 1-5"
+  workflow_dispatch:
+    inputs:
+      market:
+        description: "갱신할 시장 (kr / us / all)"
+        default: "all"
+        type: choice
+        options: [all, kr, us]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-etf-data
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      MARKET: ${{ github.event.schedule == '20 7 * * 1-5' && 'kr' || (github.event.schedule == '30 22 * * 1-5' && 'us' || github.event.inputs.market || 'all') }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - run: pip install -r requirements.txt
+
+      - name: Build data.json
+        run: python scripts/build_data.py --market "$MARKET"
+
+      # 일부 시장이 실패해도(위 단계가 실패해도) 성공한 쪽 결과와 stale 표시는 저장한다
+      - name: Commit data.json
+        if: always()
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data.json
+          if git diff --cached --quiet; then
+            echo "변경 없음"
+          else
+            git commit -m "data: update ($MARKET)"
+            git pull --rebase origin "${GITHUB_REF_NAME}"
+            git push
+          fi
