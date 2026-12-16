@@ -1,0 +1,316 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ETF 1주 수익률 보드</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #ffffff; --text: #1b1f27; --muted: #667085; --line: #e6e8ec;
+    --up: #d92d3a; --down: #2563d9; --accent: #1b1f27; --warn-bg: #fff4e5; --warn-text: #8a4b00;
+    --bar-up: rgba(217,45,58,.14); --bar-down: rgba(37,99,217,.14);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #12141a; --card: #1b1e26; --text: #eceef3; --muted: #9aa3b2; --line: #2b2f3a;
+      --up: #ff6b76; --down: #6ea0ff; --accent: #eceef3; --warn-bg: #3a2a10; --warn-text: #ffcf8a;
+      --bar-up: rgba(255,107,118,.18); --bar-down: rgba(110,160,255,.18);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
+    font-size: 14px; line-height: 1.5;
+  }
+  .wrap { max-width: 1080px; margin: 0 auto; padding: 28px 16px 48px; }
+  header h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.01em; }
+  header p { margin: 0; color: var(--muted); }
+  .bar-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 14px; flex-wrap: wrap; }
+  .tabs { display: inline-flex; background: var(--line); border-radius: 10px; padding: 3px; }
+  .tabs button {
+    border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600;
+    padding: 7px 18px; border-radius: 8px; cursor: pointer;
+  }
+  .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+  .actions { display: flex; align-items: center; gap: 10px; }
+  .btn {
+    border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit;
+    padding: 7px 14px; border-radius: 8px; cursor: pointer;
+  }
+  .btn:hover { border-color: var(--muted); }
+  .btn:disabled { opacity: .55; cursor: default; }
+  .actions { flex-wrap: wrap; justify-content: flex-end; }
+  .updated { color: var(--muted); font-size: 12.5px; }
+  .meta { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+  .meta b { color: var(--text); font-weight: 600; }
+  .meta .mi { display: inline-block; margin-right: 16px; }
+  .banner { background: var(--warn-bg); color: var(--warn-text); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+  @media (max-width: 860px) { .grid { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+  .card h2 { margin: 0; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
+  .card h2 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { padding: 9px 12px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  tr:last-child td { border-bottom: 0; }
+  th { color: var(--muted); font-weight: 500; font-size: 12px; }
+  td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  td.rank { color: var(--muted); width: 28px; }
+  td.tk { font-weight: 600; }
+  td.nm { max-width: 0; width: 100%; overflow: hidden; text-overflow: ellipsis; }
+  td.ret { position: relative; font-weight: 600; min-width: 92px; }
+  td.ret span { position: relative; z-index: 1; }
+  td.ret i { position: absolute; top: 6px; bottom: 6px; right: 0; border-radius: 4px 0 0 4px; }
+  .pos { color: var(--up); } .neg { color: var(--down); }
+  .pos + i { background: var(--bar-up); } .neg + i { background: var(--bar-down); }
+  .empty { padding: 36px 16px; text-align: center; color: var(--muted); }
+  footer { margin-top: 22px; color: var(--muted); font-size: 12.5px; }
+  footer li { margin: 2px 0; }
+  .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #1b1f27; color: #fff;
+    padding: 9px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .toast.show { opacity: .95; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>ETF 1주 수익률 보드</h1>
+    <p>국내·미국 상장 ETF의 1주 수익률 상위 10 / 하위 10 (레버리지·인버스 제외)</p>
+  </header>
+
+  <div class="bar-top">
+    <div class="tabs" role="tablist">
+      <button role="tab" id="tab-kr" aria-selected="true" data-m="kr">국내 상장</button>
+      <button role="tab" id="tab-us" aria-selected="false" data-m="us">미국 상장</button>
+    </div>
+    <div class="actions">
+      <span class="updated" id="updated"></span>
+      <button class="btn" id="refresh" title="게시된 최신 데이터를 다시 불러옵니다">↻ 새로고침</button>
+      <button class="btn" id="copy">표 복사</button>
+      <button class="btn" id="xlsx">엑셀로 받기</button>
+    </div>
+  </div>
+
+  <div id="banner"></div>
+  <p class="meta" id="meta"></p>
+  <div class="grid" id="grid"></div>
+
+  <footer>
+    <ul id="notes"></ul>
+  </footer>
+</div>
+<div class="toast" id="toast"></div>
+
+<script src="vendor/xlsx.mini.min.js"></script>
+<script>
+(function () {
+  var DATA = null;
+  var market = (location.hash === "#us") ? "us" : "kr";
+
+  function $(id) { return document.getElementById(id); }
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+  }
+  function fmtRet(v) { return (v > 0 ? "+" : "") + v.toFixed(2) + "%"; }
+  function fmtCap(c) { return Math.round(c / 1e6).toLocaleString("en-US"); }
+  function fmtDate(s) { return s ? s.replace(/-/g, ".") : "-"; }
+  function fmtTime(iso) {
+    if (!iso) return "";
+    var m = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
+    return m ? m[1] + "." + m[2] + "." + m[3] + " " + m[4] + ":" + m[5] + " (KST)" : iso;
+  }
+
+  function makeTable(rows, isUS) {
+    var max = 0;
+    rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
+    var t = el("table");
+    var head = el("tr");
+    [["#", "rank"], ["티커", ""], ["종목명", ""], ["1주 수익률", "num"]].concat(isUS ? [["시총($M)", "num"]] : [])
+      .forEach(function (h) { head.appendChild(el("th", h[1], h[0])); });
+    var thead = el("thead"); thead.appendChild(head); t.appendChild(thead);
+    var tb = el("tbody");
+    rows.forEach(function (r) {
+      var tr = el("tr");
+      tr.appendChild(el("td", "rank", r.rank));
+      tr.appendChild(el("td", "tk", r.ticker));
+      var nm = el("td", "nm", r.name); nm.title = r.name; tr.appendChild(nm);
+      var rt = el("td", "num ret");
+      var sp = el("span", r.ret >= 0 ? "pos" : "neg", fmtRet(r.ret));
+      var bar = el("i"); bar.style.width = (max ? Math.max(4, Math.abs(r.ret) / max * 100) : 0) + "%";
+      rt.appendChild(sp); rt.appendChild(bar); tr.appendChild(rt);
+      if (isUS) tr.appendChild(el("td", "num", fmtCap(r.cap)));
+      tb.appendChild(tr);
+    });
+    t.appendChild(tb);
+    return t;
+  }
+
+  function card(title, color, rows, isUS) {
+    var c = el("section", "card");
+    var h = el("h2"); var d = el("span", "dot"); d.style.background = color;
+    h.appendChild(d); h.appendChild(document.createTextNode(title)); c.appendChild(h);
+    if (rows.length) { var w = el("div"); w.style.overflowX = "auto"; w.appendChild(makeTable(rows, isUS)); c.appendChild(w); }
+    else c.appendChild(el("div", "empty", "표시할 데이터가 없습니다"));
+    return c;
+  }
+
+  function render() {
+    ["kr", "us"].forEach(function (m) { $("tab-" + m).setAttribute("aria-selected", m === market ? "true" : "false"); });
+    var isUS = market === "us";
+    var d = DATA && DATA[market];
+    var grid = $("grid"); grid.textContent = "";
+    $("banner").textContent = ""; $("notes").textContent = "";
+
+    if (!d) {
+      $("meta").textContent = ""; $("updated").textContent = "";
+      var g = el("div", "card"); g.appendChild(el("div", "empty", "아직 생성된 데이터가 없습니다. 데이터 갱신(Actions)을 한 번 실행해 주세요."));
+      grid.style.display = "block"; grid.appendChild(g);
+      return;
+    }
+    grid.style.display = "";
+
+    if (d.stale) {
+      var b = el("div", "banner", "⚠ 최신 갱신에 실패해 이전 데이터를 보여주고 있습니다." + (d.error ? " (" + d.error + ")" : ""));
+      $("banner").appendChild(b);
+    }
+
+    var meta = $("meta"); meta.textContent = "";
+    function add(label, val) {
+      var s = el("span", "mi"); s.appendChild(document.createTextNode(label + " ")); s.appendChild(el("b", "", val));
+      meta.appendChild(s);
+    }
+    if (d.ref_date) {
+      add("비교 시점", fmtDate(d.ref_date));
+      add("1주 전 기준일", fmtDate(d.target_date));
+      add("대상", (d.n_final || 0).toLocaleString() + "개");
+      if (isUS) { add("신규상장 제외", (d.n_new || 0) + "개"); }
+      else { add("신규상장 제외", (d.n_new || 0) + "개"); add("레버리지·인버스 제외", (d.n_leveraged || 0) + "개"); }
+    }
+    $("updated").textContent = d.updated_at ? "갱신 " + fmtTime(d.updated_at) : "";
+
+    grid.appendChild(card("상위 10", "var(--up)", d.top || [], isUS));
+    grid.appendChild(card("하위 10", "var(--down)", d.worst || [], isUS));
+
+    var notes = $("notes");
+    if (isUS) {
+      ["시가총액(순자산) 5천만 달러 이상만 포함합니다.",
+       "가격 수익률이며 분배금은 반영하지 않습니다. 미국 정규장 종가 기준입니다.",
+       "레버리지·인버스는 종목명 패턴으로 제외하므로 일부 누락·오분류가 있을 수 있습니다."]
+        .forEach(function (t) { notes.appendChild(el("li", "", t)); });
+    } else {
+      ["가격 수익률이며 분배금은 반영하지 않습니다. 장중에 갱신된 경우 현재가 기준입니다.",
+       "기준일이 휴장이면 그 이전 마지막 거래일 종가를 사용합니다.",
+       "레버리지·인버스는 종목명 패턴으로 제외하므로 일부 누락·오분류가 있을 수 있습니다."]
+        .forEach(function (t) { notes.appendChild(el("li", "", t)); });
+    }
+  }
+
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.classList.add("show");
+    setTimeout(function () { t.classList.remove("show"); }, 1600);
+  }
+
+  // 엑셀에 붙여넣기 좋은 탭 구분 텍스트 (원본 스크립트의 CSV와 같은 모양)
+  function toTSV() {
+    var d = DATA && DATA[market]; if (!d) return "";
+    var isUS = market === "us", out = [];
+    [["상위", d.top], ["하위", d.worst]].forEach(function (blk) {
+      out.push("1주 수익률 " + blk[0] + " 10" + (isUS ? " (시총 $50M 이상)" : ""));
+      out.push(["순위", "티커", "종목명", "주간수익률"].concat(isUS ? ["시총($M)"] : []).join("\t"));
+      (blk[1] || []).forEach(function (r) {
+        var ret = isUS ? fmtRet(r.ret) : r.ret.toFixed(2);
+        out.push([r.rank, r.ticker, r.name, ret].concat(isUS ? [fmtCap(r.cap)] : []).join("\t"));
+      });
+      out.push("");
+    });
+    return out.join("\n");
+  }
+
+  function copyText(txt) {
+    if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(txt);
+    return new Promise(function (ok, no) {
+      var ta = el("textarea"); ta.value = txt; ta.style.position = "fixed"; ta.style.opacity = "0";
+      document.body.appendChild(ta); ta.select();
+      try { document.execCommand("copy") ? ok() : no(); } catch (e) { no(e); }
+      document.body.removeChild(ta);
+    });
+  }
+
+  document.querySelectorAll(".tabs button").forEach(function (b) {
+    b.addEventListener("click", function () { market = b.dataset.m; history.replaceState(null, "", "#" + market); render(); });
+  });
+  $("copy").addEventListener("click", function () {
+    var txt = toTSV();
+    if (!txt) return toast("복사할 데이터가 없습니다");
+    copyText(txt).then(function () { toast("복사했습니다. 엑셀에 붙여넣으세요"); }, function () { toast("복사에 실패했습니다"); });
+  });
+
+  // ---- 엑셀(.xlsx) 내려받기: 현재 탭의 상위/하위 10을 한 시트에 (원본 CSV와 같은 모양, 수치는 숫자 셀) ----
+  function saveBlob(blob, name) {
+    var a = el("a"); a.href = URL.createObjectURL(blob); a.download = name;
+    document.body.appendChild(a); a.click(); document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(a.href); }, 2000);
+  }
+  function downloadXlsx() {
+    var d = DATA && DATA[market];
+    if (!d || !(d.top || []).length) return toast("내려받을 데이터가 없습니다");
+    var isUS = market === "us";
+    var head = ["순위", "티커", "종목명", "1주 수익률(%)"].concat(isUS ? ["시총($M)"] : []);
+    var aoa = [];
+    [["상위", d.top], ["하위", d.worst]].forEach(function (blk) {
+      aoa.push(["1주 수익률 " + blk[0] + " 10" + (isUS ? " (시총 $50M 이상)" : "")]);
+      aoa.push(head);
+      (blk[1] || []).forEach(function (r) {
+        aoa.push([r.rank, r.ticker, r.name, r.ret].concat(isUS ? [Math.round(r.cap / 1e6)] : []));
+      });
+      aoa.push([]);
+    });
+    var base = "ETF_1주수익률_" + (isUS ? "미국" : "국내") + "_" + (d.ref_date || "").replace(/-/g, "").slice(2);
+    if (window.XLSX) {
+      var ws = XLSX.utils.aoa_to_sheet(aoa);
+      ws["!cols"] = [{ wch: 6 }, { wch: 10 }, { wch: 44 }, { wch: 14 }].concat(isUS ? [{ wch: 12 }] : []);
+      Object.keys(ws).forEach(function (k) {                 // 수익률·시총 셀 숫자 서식
+        if (k[0] === "!" || typeof ws[k].v !== "number") return;
+        var col = k.replace(/[0-9]/g, "");
+        if (col === "D") ws[k].z = "0.00";
+        if (col === "E") ws[k].z = "#,##0";
+      });
+      var wb = XLSX.utils.book_new();
+      XLSX.utils.book_append_sheet(wb, ws, isUS ? "미국" : "국내");
+      XLSX.writeFile(wb, base + ".xlsx");
+    } else {                                                // 라이브러리를 못 불러온 경우: 엑셀에서 열리는 CSV로 대체
+      var csv = aoa.map(function (row) {
+        return row.map(function (c) { c = String(c); return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(",");
+      }).join("\r\n");
+      saveBlob(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }), base + ".csv");
+      toast("엑셀 변환 모듈이 없어 CSV로 저장했습니다");
+    }
+  }
+
+  // ---- 데이터 불러오기 / 새로고침 ----
+  function load(manual) {
+    var btn = $("refresh"), before = DATA && DATA.generated_at;
+    btn.disabled = true; if (manual) btn.textContent = "불러오는 중…";
+    return fetch("data.json?t=" + Date.now(), { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function (j) {
+        DATA = j; render();
+        if (manual) toast(before && before === j.generated_at ? "이미 최신 데이터입니다" : "최신 데이터를 불러왔습니다");
+      })
+      .catch(function () {
+        if (manual && DATA) return toast("불러오지 못했습니다. 잠시 후 다시 시도해 주세요");
+        DATA = null; render(); $("meta").textContent = "data.json을 불러오지 못했습니다.";
+      })
+      .then(function () { btn.disabled = false; btn.textContent = "↻ 새로고침"; });
+  }
+  $("refresh").addEventListener("click", function () { load(true); });
+  $("xlsx").addEventListener("click", downloadXlsx);
+  load(false);
+})();
+</script>
+</body>
+</html>
