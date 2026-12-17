@@ -61,7 +61,8 @@
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.rank { color: var(--muted); width: 28px; }
   td.tk { font-weight: 600; }
-  td.nm { max-width: 0; width: 100%; min-width: 120px; overflow: hidden; text-overflow: ellipsis; }
+  td.nm { max-width: 0; width: 100%; min-width: 150px; white-space: normal; }
+  td.nm .nmt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; word-break: break-word; line-height: 1.35; }
   td.ret { position: relative; font-weight: 600; min-width: 92px; }
   td.ret span { position: relative; z-index: 1; }
   td.ret i { position: absolute; top: 6px; bottom: 6px; right: 0; border-radius: 4px 0 0 4px; }
@@ -191,7 +192,7 @@
       var tr = el("tr");
       tr.appendChild(el("td", "rank", r.rank));
       tr.appendChild(el("td", "tk", r.ticker));
-      var nm = el("td", "nm", r.name); nm.title = r.name; tr.appendChild(nm);
+      var nm = el("td", "nm"); nm.title = r.name; nm.appendChild(el("span", "nmt", r.name)); tr.appendChild(nm);
       var rt = el("td", "num ret");
       var sp = el("span", r.ret >= 0 ? "pos" : "neg", fmtRet(r.ret));
       var bar = el("i"); bar.style.width = (max ? Math.max(4, Math.abs(r.ret) / max * 100) : 0) + "%";
