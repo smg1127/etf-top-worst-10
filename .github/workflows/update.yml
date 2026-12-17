@@ -59,11 +59,35 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/data.json
-          if git diff --cached --quiet; then
-            echo "변경 없음"
-          else
+          # 다른 실행이 그 사이에 data.json을 올렸어도 충돌하지 않도록: 최신 원본을 받아서
+          # 이번에 만든 시장(kr/us)의 결과만 바꿔 끼운 뒤 커밋하고, 푸시가 거절되면 처음부터 다시 시도한다
+          cp docs/data.json /tmp/data_mine.json
+          for i in 1 2 3 4 5; do
+            git fetch origin "${GITHUB_REF_NAME}"
+            git reset --hard "origin/${GITHUB_REF_NAME}"
+            python - <<'PY'
+          import json, os
+          m = os.environ.get("MARKET", "all")
+          mine = json.load(open("/tmp/data_mine.json", encoding="utf-8"))
+          try:
+              out = json.load(open("docs/data.json", encoding="utf-8"))
+          except Exception:
+              out = {}
+          for k in ("kr", "us"):
+              if m in (k, "all") and mine.get(k) is not None:
+                  out[k] = mine[k]
+          if mine.get("generated_at"):
+              out["generated_at"] = mine["generated_at"]
+          json.dump(out, open("docs/data.json", "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
+          PY
+            git add docs/data.json
+            if git diff --cached --quiet; then
+              echo "변경 없음"
+              break
+            fi
             git commit -m "data: update ($MARKET)"
-            git pull --rebase origin "${GITHUB_REF_NAME}"
-            git push
-          fi
+            if git push origin "HEAD:${GITHUB_REF_NAME}"; then
+              break
+            fi
+            sleep $((i * 4))
+          done
