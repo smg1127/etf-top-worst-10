@@ -2,18 +2,21 @@
 """
 국내/미국 상장 ETF 1주 수익률 Top 10 / Worst 10  ->  docs/data.json
 
-TW5_KR.py(국내), TW5_US.py(미국)의 계산 규칙을 그대로 옮긴 통합 버전입니다.
-웹페이지(docs/index.html)가 이 스크립트가 만든 data.json을 읽어서 보여줍니다.
+TW5_KR.py(국내), TW5_US.py(미국)의 대상 규칙을 옮기고, 아래를 추가한 통합 버전입니다.
+ - 비교 시점을 최근 20거래일 중에서 고를 수 있도록 날짜별 결과를 미리 계산해 저장
+ - 기본 기준은 '정규장 종가' (국내·미국 모두 일봉 종가). 장 마감 전에 실행하면 아직 끝나지 않은 오늘 일봉은
+   제외하고, 별도의 '장중(현재가)' 항목으로만 저장
+ - 미국은 분배금 반영(수정종가) / 미반영(가격) 두 가지 수익률을 모두 계산
+ - 기준일 종가·비교 시점 종가를 함께 저장 (블룸버그 등과 대조용)
 
-[국내] 네이버 금융 / 레버리지·인버스 제외 / 신규상장(1주 전 종가 없음) 제외 / 거래대금 0 제외
-[미국] 나스닥트레이더 ETF 목록 + 야후 파이낸스 / 레버리지·인버스 제외 / 신규상장 제외 / 시총 $50M 이상
-- 가격 수익률이며 분배금은 반영하지 않습니다.
+[국내] 네이버 금융 / 레버리지·인버스 제외 / 신규상장(1주 전 종가 없음) 제외 / 거래 없는 종목 제외
+[미국] 나스닥트레이더 ETF 목록 + 야후 파이낸스 / 레버리지·인버스 제외 / 신규상장 제외 / 시총 $50M 이상(현재 시총 기준)
 
 [사용법]
   python scripts/build_data.py                # 국내 + 미국
   python scripts/build_data.py --market kr    # 국내만
   python scripts/build_data.py --market us    # 미국만
-  (의존성: requests, pandas)
+  (의존성: requests, pandas, tzdata)
 
 한쪽 시장이 실패해도 다른 시장의 결과는 저장하고, 실패한 쪽은 직전 데이터를 유지한 채
 stale(오래된 데이터) 표시를 남깁니다. 실패가 있으면 종료 코드 1로 끝납니다.
@@ -43,20 +46,28 @@ urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_OUT = os.path.join(ROOT, "docs", "data.json")
+DEFAULT_CACHE = os.path.join(ROOT, "cache")
 KST = dt.timezone(dt.timedelta(hours=9))
 
 TOP_N = 10
+NUM_DATES = 20              # 선택 가능한 비교 시점 개수 (최근 거래일 기준)
 H = {"User-Agent": "Mozilla/5.0"}
+
+# ---- 국내 설정 ----
+KR_BARS = 50                # 일봉 개수
+KR_OPEN = dt.time(9, 0)
+KR_READY = dt.time(15, 35)  # 이 시각 이후 실행하면 오늘 일봉을 '확정 종가'로 본다
+KR_MIN_FINAL = 100          # 대상 ETF가 이보다 적으면 수집 실패로 처리
+KR_REF_CODE = "069500"      # 거래일 판단용 (KODEX 200)
 
 # ---- 미국 설정 (TW5_US.py와 동일) ----
 MIN_CAP = 50_000_000        # 최소 시가총액(달러) = 5천만달러
 MAX_CHECK = 300             # 시총 확인을 위해 위(아래)에서부터 최대 몇 개까지 볼지
 CHUNK = 200                 # 진행 상황 표시 단위(종목 수)
 WORKERS = 8                 # 동시 요청 수 (너무 키우면 야후가 제한할 수 있음)
-US_MIN_DOWNLOAD_RATIO = 0.5  # 가격을 받은 종목이 목록의 이 비율 미만이면 실패로 처리
-
-# ---- 국내 최소 대상 수 (이보다 적으면 데이터 수집 실패로 처리) ----
-KR_MIN_FINAL = 100
+US_RANGE = "3mo"
+US_READY = dt.time(16, 15)  # 미국 동부시간 이 시각 이후 실행하면 오늘 일봉을 확정 종가로 본다
+US_MIN_DOWNLOAD_RATIO = 0.5
 US_MIN_RET = 500
 
 # 종목명에 아래 패턴이 있으면 '1배가 아닌 ETF'로 보고 제외
@@ -90,10 +101,56 @@ def http_get(url, **kw):
 
 
 # =====================================================================
+# 공통: 날짜별 수익률 계산
+# =====================================================================
+def trading_dates(df):
+    """대부분의 종목에 일봉이 있는 날짜만 거래일로 본다 (일부 종목의 이상한 날짜 때문에 흔들리지 않게)"""
+    cnt = df.notna().sum(axis=1)
+    ncols = int(df.notna().any().sum())
+    return [d for d in df.index if cnt[d] >= ncols * 0.5]
+
+
+def returns_on(px, raw, D, tdates, tradable=None):
+    """
+    비교 시점 D의 1주 수익률.
+    - 기준일: D-7일 이전(포함) 마지막 거래일. 종목별로도 그 날짜 이전 마지막 종가 사용
+    - D에 종가가 없는 종목(거래정지 등)은 제외, 기준일 이전 종가가 없는 종목(신규상장)은 제외하고 개수만 센다
+    px: 수익률 계산에 쓸 가격표, raw: 화면에 보여줄 실제 종가표
+    -> (DataFrame[티커, 수익률, 기준종가, 종가], 기준일(date), 신규상장 수) 또는 None
+    """
+    tgt = D - pd.Timedelta(days=7)
+    prior = [d for d in tdates if d <= tgt]
+    if not prior:
+        return None
+    bdate = prior[-1]
+    last = px.loc[D]
+    valid = last.notna()
+    if tradable is not None:
+        valid = valid & tradable.reindex(last.index, fill_value=False).astype(bool)
+    base = px.loc[:tgt].ffill().iloc[-1]
+    n_new = int((valid & base.isna()).sum())
+    ok = valid & base.notna() & (base > 0)
+    ret = (last[ok] / base[ok] - 1) * 100
+    rbase = raw.loc[:tgt].ffill().iloc[-1]
+    rlast = raw.loc[D]
+    df = pd.DataFrame({
+        "티커": list(ret.index),
+        "수익률": ret.values,
+        "기준종가": rbase.reindex(ret.index).values,
+        "종가": rlast.reindex(ret.index).values,
+    })
+    return df, bdate.date(), n_new
+
+
+# =====================================================================
 # 국내 (TW5_KR.py)
 # =====================================================================
+def kr_now():
+    return dt.datetime.now(KST)
+
+
 def kr_get_realtime():
-    """전체 ETF 실시간 시세 (1회 호출)"""
+    """전체 ETF 실시간 시세 (1회 호출) -> 티커, 종목명, 현재가, 거래대금"""
     r = http_get("https://finance.naver.com/api/sise/etfItemList.nhn", timeout=15)
     r.encoding = "euc-kr"
     df = pd.DataFrame(r.json()["result"]["etfItemList"])
@@ -116,96 +173,159 @@ def kr_get_realtime():
     })
 
 
-def kr_get_daily(code, count=20):
-    """일봉 종가 목록: [(YYYYMMDD, 종가), ...] 오래된 순"""
+def kr_get_daily(code, count=KR_BARS):
+    """일봉 목록: [[YYYYMMDD, 종가, 거래량 또는 None], ...] 오래된 순"""
     url = (f"https://fchart.stock.naver.com/sise.nhn?symbol={code}"
            f"&timeframe=day&count={count}&requestType=0")
     try:
         txt = http_get(url, timeout=15).text
     except Exception:
         return []
-    rows = re.findall(r'data="(\d{8})\|[^|]*\|[^|]*\|[^|]*\|([^|]*)\|', txt)
-    return [(d, float(c)) for d, c in rows]
+    rows = re.findall(r'data="(\d{8})\|[^|]*\|[^|]*\|[^|]*\|([^|"]*)(?:\|([^"|]*))?"', txt)
+    out = []
+    for d, c, v in rows:
+        try:
+            out.append([d, float(c), float(v) if v not in ("", None) else None])
+        except ValueError:
+            continue
+    return out
 
 
-def kr_get_ref_date():
-    """가장 최근 거래일 (KODEX 200 일봉의 마지막 날짜로 판단)"""
-    rows = kr_get_daily("069500")
-    if not rows:
-        raise RuntimeError("KODEX 200(069500) 일봉을 받지 못했습니다 (네이버 접속 불가/차단 가능성)")
-    return dt.datetime.strptime(rows[-1][0], "%Y%m%d").date()
-
-
-def kr_get_base_close(code, target_str):
-    """기준 종가 -> (날짜, 종가, 신규여부). 기준일 이전 거래일이 없으면 상장 첫날 종가 + 신규=True"""
-    rows = kr_get_daily(code)
-    if not rows:
-        return (None, None, False)
-    prior = [(d, c) for d, c in rows if d <= target_str]
-    if prior:
-        return (prior[-1][0], prior[-1][1], False)
-    return (rows[0][0], rows[0][1], True)
-
-
-def kr_fetch_base(codes, target_str):
+def kr_fetch_hist(codes):
     with ThreadPoolExecutor(8) as ex:
-        res = list(ex.map(lambda c: kr_get_base_close(c, target_str), codes))
-    return pd.DataFrame({
-        "티커": list(codes),
-        "기준일": [r[0] for r in res],
-        "기준종가": [r[1] for r in res],
-        "신규": [r[2] for r in res],
-    })
+        res = list(ex.map(lambda c: (c, kr_get_daily(c)), codes))
+    return {c: rows for c, rows in res if rows}
 
 
-def build_kr():
-    log("[국내] 시세 받는 중...")
+def kr_hist(codes, in_session, today, cache_dir):
+    """
+    일봉 이력 {티커: rows}.
+    장중(in_session)에는 같은 날 이미 받아 둔 캐시를 재사용해서 10분마다 900여 개 종목을 다시 받지 않는다.
+    장 마감 후 실행은 오늘의 확정 종가가 필요하므로 항상 새로 받는다.
+    """
+    path = os.path.join(cache_dir, "kr_daily.json")
+    if in_session:
+        try:
+            with open(path, encoding="utf-8") as f:
+                c = json.load(f)
+            hist = c["hist"]
+            if c.get("tag") == f"session:{today}" and sum(1 for k in codes if k in hist) >= len(codes) * 0.5:
+                log(f"[국내] 오늘 받아 둔 일봉 캐시 재사용 ({len(hist)}종목)")
+                return hist
+        except Exception:
+            pass
+    log(f"[국내] ETF {len(codes)}개의 일봉을 받는 중... (1~2분 소요)")
+    hist = kr_fetch_hist(codes)
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"tag": f"session:{today}" if in_session else f"close:{today}", "hist": hist}, f)
+    except Exception:
+        pass
+    return hist
+
+
+def kr_frames(hist, drop_str=None):
+    cl, vo = {}, {}
+    for c, rows in hist.items():
+        rr = [r for r in rows if r[0] != drop_str]
+        if not rr:
+            continue
+        idx = [pd.Timestamp(r[0]) for r in rr]
+        cl[c] = pd.Series([r[1] for r in rr], index=idx, dtype=float)
+        vo[c] = pd.Series([r[2] if r[2] is not None else float("nan") for r in rr], index=idx, dtype=float)
+    close = pd.DataFrame(cl).sort_index()
+    vol = pd.DataFrame(vo).sort_index().reindex(index=close.index, columns=close.columns)
+    return close, vol
+
+
+def kr_rows(df, names):
+    out = []
+    for i, (_, r) in enumerate(df.head(TOP_N).iterrows()):
+        out.append({"rank": i + 1, "ticker": r["티커"], "name": names.get(r["티커"], r["티커"]),
+                    "ret": round(float(r["수익률"]), 2),
+                    "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2)})
+    return out
+
+
+def kr_entry(res, names):
+    df, bdate, n_new = res
+    return {
+        "base_date": str(bdate), "n_new": n_new, "n_final": int(len(df)),
+        "top": kr_rows(df.sort_values("수익률", ascending=False), names),
+        "worst": kr_rows(df.sort_values("수익률", ascending=True), names),
+    }
+
+
+def build_kr(old, args):
+    now = kr_now()
+    today = now.date()
+    in_session = now.weekday() < 5 and KR_OPEN <= now.time() < KR_READY
+
+    log("[국내] ETF 목록/시세 받는 중...")
     rt = kr_get_realtime()
     if rt.empty:
         raise RuntimeError("국내 ETF 시세 목록이 비어 있습니다")
+    excl = rt["종목명"].str.contains(KR_EXCLUDE_PATTERN, regex=True) | rt["티커"].isin(KR_EXCLUDE_TICKERS)
+    n_lev = int(excl.sum())
+    rt = rt[~excl].reset_index(drop=True)
+    names = dict(zip(rt["티커"], rt["종목명"]))
 
-    ref_date = kr_get_ref_date()
-    target = ref_date - dt.timedelta(days=7)
-    target_str = target.strftime("%Y%m%d")
-    log(f"[국내] 비교 시점(최근 거래일): {ref_date} / 1주 전 기준일: {target}")
+    ref_rows = kr_get_daily(KR_REF_CODE)
+    if not ref_rows:
+        raise RuntimeError("KODEX 200(069500) 일봉을 받지 못했습니다 (네이버 접속 불가/차단 가능성)")
+    last_bar = dt.datetime.strptime(ref_rows[-1][0], "%Y%m%d").date()
+    has_today_bar = last_bar == today
 
-    log(f"[국내] ETF {len(rt)}개의 기준 종가를 받는 중... (1~2분 소요)")
-    base = kr_fetch_base(rt["티커"], target_str)
+    # 장중인데 오늘 거래가 없다(휴장일이거나 장 시작 직후)면, 이미 최신이면 다시 계산하지 않는다
+    if in_session and not has_today_bar and old and not old.get("stale") and old.get("dates") \
+            and old["dates"][0] == str(last_bar) and not old.get("intraday"):
+        log(f"[국내] 오늘은 거래 데이터가 없어 갱신을 생략합니다 (최근 거래일 {last_bar})")
+        return None
 
-    df = rt.merge(base, on="티커").dropna(subset=["기준종가", "현재가"])
-    df = df[(df["거래대금"] > 0) & (df["현재가"] > 0)].copy()
-    n_all = len(df)
+    hist = kr_hist(list(rt["티커"]), in_session, today, args.cache_dir)
+    if len(hist) < len(rt) * 0.5:
+        raise RuntimeError(f"일봉을 받은 종목이 부족합니다 ({len(hist)}/{len(rt)}개)")
+    # 장중에는 아직 끝나지 않은 오늘 일봉을 빼고, 완성된 종가만 쓴다
+    close, vol = kr_frames(hist, drop_str=today.strftime("%Y%m%d") if in_session else None)
+    tdates = trading_dates(close)
+    if len(tdates) < 5:
+        raise RuntimeError("거래일 데이터가 부족합니다")
 
-    # 기준일 이후 신규상장 ETF는 1주 전 종가가 없으므로 순위 대상에서 제외
-    n_new = int(df["신규"].sum())
-    df = df[~df["신규"]].copy()
-    n_old = len(df)
+    out = {}
+    for D in tdates[-NUM_DATES:]:
+        res = kr_pair(close, vol, D, tdates)
+        if res is None:
+            continue
+        if D == tdates[-1] and res[0].shape[0] < KR_MIN_FINAL:
+            raise RuntimeError(f"국내 대상 ETF가 {len(res[0])}개뿐입니다 (일봉 수집 실패 가능성)")
+        if res[0].shape[0] >= KR_MIN_FINAL:
+            out[str(D.date())] = kr_entry(res, names)
+    if not out:
+        raise RuntimeError("계산 가능한 비교 시점이 없습니다")
+    dates = sorted(out, reverse=True)
+    log(f"[국내] 비교 가능 일자 {len(dates)}개, 최신 {dates[0]} (기준일 {out[dates[0]]['base_date']})")
 
-    # 추적배수 1배만 남기기 (레버리지/인버스 제외)
-    is_multi = df["종목명"].str.contains(KR_EXCLUDE_PATTERN, regex=True) | df["티커"].isin(KR_EXCLUDE_TICKERS)
-    df = df[~is_multi].copy()
-    n_ex = n_old - len(df)
+    intraday = None
+    if in_session and has_today_bar:
+        ts = pd.Timestamp(today)
+        cur = rt.set_index("티커")
+        c2, v2 = close.copy(), vol.copy()
+        c2.loc[ts] = cur["현재가"].reindex(c2.columns)
+        v2.loc[ts] = (cur["거래대금"] > 0).astype(float).reindex(c2.columns)
+        c2, v2 = c2.sort_index(), v2.sort_index()
+        res = kr_pair(c2, v2, ts, tdates + [ts])
+        if res is not None and res[0].shape[0] >= KR_MIN_FINAL:
+            intraday = kr_entry(res, names)
+            intraday["date"] = str(today)
+            intraday["asof"] = now.isoformat(timespec="minutes")
+            log(f"[국내] 장중(현재가) 항목 생성: {intraday['asof']}")
 
-    if len(df) < KR_MIN_FINAL:
-        raise RuntimeError(f"국내 대상 ETF가 {len(df)}개뿐입니다 (기준 종가 수집 실패 가능성)")
+    return {"dates": dates, "default": dates[0], "n_leveraged": n_lev, "by_date": out, "intraday": intraday}
 
-    df["수익률"] = (df["현재가"] / df["기준종가"] - 1) * 100
 
-    def rows(sorted_df):
-        t = sorted_df.head(TOP_N)
-        return [{"rank": i + 1, "ticker": r["티커"], "name": r["종목명"], "ret": round(float(r["수익률"]), 2)}
-                for i, (_, r) in enumerate(t.iterrows())]
-
-    return {
-        "ref_date": str(ref_date),
-        "target_date": str(target),
-        "n_traded": int(n_all),
-        "n_new": n_new,
-        "n_leveraged": int(n_ex),
-        "n_final": int(len(df)),
-        "top": rows(df.sort_values("수익률", ascending=False)),
-        "worst": rows(df.sort_values("수익률", ascending=True)),
-    }
+def kr_pair(close, vol, D, tdates):
+    return returns_on(close, close, D, tdates, tradable=(vol.loc[D].fillna(1) > 0))
 
 
 # =====================================================================
@@ -214,6 +334,17 @@ def build_kr():
 YS = requests.Session()
 YS.headers.update(H)
 _crumb = {"v": None}
+_CAPS = {}                   # 시총 조회 결과 캐시 {티커: 값 또는 None}
+
+
+def us_now():
+    """미국 동부시간 현재 시각 (zoneinfo/tzdata가 없으면 None -> 장중 판별 생략)"""
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.datetime.now(ZoneInfo("America/New_York"))
+    except Exception:
+        log("[미국] 시간대 정보를 불러오지 못해 장중 판별을 생략합니다 (pip install tzdata)")
+        return None
 
 
 def ys_get(url, **kw):
@@ -254,73 +385,81 @@ def us_get_etf_list():
 
 
 def us_fetch_chart(sym):
-    """야후 차트 데이터에서 최근 1개월 일별 종가 -> (티커, Series 또는 None, 응답코드)"""
+    """
+    야후 일봉 -> (티커, 종가 Series, 수정종가 Series, 응답코드)
+    종가(close): 주식분할만 반영한 실제 종가 / 수정종가(adjclose): 분배금까지 반영
+    """
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
     code = 0
     for attempt in range(3):
         try:
-            r = http_get(url, params={"range": "1mo", "interval": "1d"}, timeout=15)
+            r = http_get(url, params={"range": US_RANGE, "interval": "1d"}, timeout=15)
             code = r.status_code
             if code == 429:                                  # 요청 제한: 잠깐 쉬고 재시도
                 time.sleep(3 * (attempt + 1))
                 continue
             if code != 200:
-                return sym, None, code
+                return sym, None, None, code
             j = r.json()["chart"]["result"][0]
             off = j["meta"].get("gmtoffset", 0)
             idx = [dt.datetime.fromtimestamp(t + off, dt.timezone.utc).date() for t in j["timestamp"]]
-            s = pd.Series(j["indicators"]["quote"][0]["close"], index=idx, dtype=float)
-            return sym, s[~s.index.duplicated(keep="last")], 200
+            closes = j["indicators"]["quote"][0]["close"]
+            adj = j["indicators"].get("adjclose")
+            adjv = adj[0]["adjclose"] if adj and adj[0].get("adjclose") else closes
+            s = pd.Series(closes, index=idx, dtype=float)
+            a = pd.Series(adjv, index=idx, dtype=float)
+            keep = ~s.index.duplicated(keep="last")
+            return sym, s[keep], a[keep], 200
         except Exception:
             code = 0
             time.sleep(1)
-    return sym, None, code
+    return sym, None, None, code
 
 
 def us_get_caps(tickers):
-    """시가총액(없으면 순자산) 달러 -> {티커: 값}. 못 구한 종목은 빠진다"""
-    caps = {}
-    crumb = us_get_crumb()
-    if not crumb:
-        return caps
-    for i in range(0, len(tickers), 40):
-        part = tickers[i:i + 40]
-        try:
-            r = ys_get("https://query1.finance.yahoo.com/v7/finance/quote",
-                       params={"symbols": ",".join(part), "crumb": crumb})
-            for q in r.json()["quoteResponse"]["result"]:
-                v = q.get("marketCap") or q.get("netAssets")
-                if v:
-                    caps[q["symbol"]] = float(v)
-        except Exception:
-            pass
+    """시가총액(없으면 순자산) 달러 -> {티커: 값}. 못 구한 종목은 빠진다. 한 번 조회한 종목은 다시 조회하지 않는다"""
+    need = [t for t in tickers if t not in _CAPS]
+    crumb = us_get_crumb() if need else None
+    if need and crumb:
+        for i in range(0, len(need), 40):
+            part = need[i:i + 40]
+            try:
+                r = ys_get("https://query1.finance.yahoo.com/v7/finance/quote",
+                           params={"symbols": ",".join(part), "crumb": crumb})
+                for q in r.json()["quoteResponse"]["result"]:
+                    v = q.get("marketCap") or q.get("netAssets")
+                    if v:
+                        _CAPS[q["symbol"]] = float(v)
+            except Exception:
+                pass
 
-    def one(t):                                              # 못 구한 종목은 개별로 한 번 더
-        try:
-            r = ys_get(f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{t}",
-                       params={"modules": "summaryDetail,defaultKeyStatistics", "crumb": crumb})
-            res = r.json()["quoteSummary"]["result"][0]
-            sd, ks = res.get("summaryDetail", {}), res.get("defaultKeyStatistics", {})
-            for v in (sd.get("totalAssets"), ks.get("totalAssets"), sd.get("marketCap"), ks.get("netAssets")):
-                if isinstance(v, dict) and v.get("raw"):
-                    return t, float(v["raw"])
-        except Exception:
-            pass
-        return t, None
+        def one(t):                                          # 못 구한 종목은 개별로 한 번 더
+            try:
+                r = ys_get(f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{t}",
+                           params={"modules": "summaryDetail,defaultKeyStatistics", "crumb": crumb})
+                res = r.json()["quoteSummary"]["result"][0]
+                sd, ks = res.get("summaryDetail", {}), res.get("defaultKeyStatistics", {})
+                for v in (sd.get("totalAssets"), ks.get("totalAssets"), sd.get("marketCap"), ks.get("netAssets")):
+                    if isinstance(v, dict) and v.get("raw"):
+                        return t, float(v["raw"])
+            except Exception:
+                pass
+            return t, None
 
-    missing = [t for t in tickers if t not in caps]
-    if missing:
-        with ThreadPoolExecutor(WORKERS) as ex:
-            for t, v in ex.map(one, missing):
-                if v:
-                    caps[t] = v
-    return caps
+        missing = [t for t in need if t not in _CAPS]
+        if missing:
+            with ThreadPoolExecutor(WORKERS) as ex:
+                for t, v in ex.map(one, missing):
+                    _CAPS[t] = v
+        for t in need:
+            _CAPS.setdefault(t, None)
+    return {t: _CAPS[t] for t in tickers if _CAPS.get(t)}
 
 
 def us_preflight():
     """본격적으로 받기 전에 가격/시가총액 조회가 되는지 먼저 확인"""
     log("[미국] 야후 파이낸스 접속 확인 중...")
-    sym, s, code = us_fetch_chart("SPY")
+    sym, s, a, code = us_fetch_chart("SPY")
     if s is None or s.dropna().empty:
         raise RuntimeError(f"야후 가격 조회 실패 (응답 코드 {code}. 0=접속 불가, 403=차단, 429=요청 제한)")
     caps = us_get_caps(["SPY"])
@@ -329,17 +468,17 @@ def us_preflight():
     log(f"[미국] 접속 정상 (SPY {s.dropna().index[-1]} 종가 {s.dropna().iloc[-1]:,.2f})")
 
 
-def us_download_closes(symbols):
-    """일별 종가를 받는다 -> DataFrame(행=날짜, 열=티커). 연속 실패 시 중단"""
-    series, n, bad_chunks = {}, len(symbols), 0
+def us_download(symbols):
+    """일별 종가/수정종가를 받는다 -> (DataFrame, DataFrame) (행=날짜, 열=티커). 연속 실패 시 중단"""
+    cl, ad, n, bad_chunks = {}, {}, len(symbols), 0
     with ThreadPoolExecutor(WORKERS) as ex:
         for i in range(0, n, CHUNK):
             chunk = symbols[i:i + CHUNK]
             t0 = time.time()
             ok = blocked = 0
-            for sym, s, code in ex.map(us_fetch_chart, chunk):
+            for sym, s, a, code in ex.map(us_fetch_chart, chunk):
                 if s is not None:
-                    series[sym] = s
+                    cl[sym], ad[sym] = s, a
                     ok += 1
                 elif code in (0, 403, 429):
                     blocked += 1
@@ -349,45 +488,12 @@ def us_download_closes(symbols):
                 log("[미국] 2번 연속으로 대부분 실패해서 중단합니다 (야후가 요청을 제한했을 수 있음)")
                 break
             time.sleep(0.5)
-    if not series:
-        return pd.DataFrame()
-    closes = pd.DataFrame(series)
-    closes.index = pd.to_datetime(closes.index)
-    return closes.sort_index()
-
-
-def us_compute_returns(closes):
-    """
-    1주 수익률 계산 -> DataFrame(티커, 수익률), 비교 시점, 1주 전 기준일, 신규상장 수
-    - 비교 시점은 '대부분의 종목이 마지막 데이터를 갖고 있는 날짜'
-    - 그 날짜에 데이터가 없는 종목은 제외, 기준일 이후 신규상장 종목은 제외하고 개수만 센다
-    """
-    last_dates = {}
-    for t in closes.columns:
-        s = closes[t].dropna()
-        if not s.empty:
-            last_dates[t] = s.index[-1]
-    if not last_dates:
-        return pd.DataFrame(columns=["티커", "수익률"]), None, None, 0
-
-    dist = pd.Series(last_dates).value_counts()
-    ref = max(d for d, c in dist.items() if c == dist.max())     # 가장 많은 날짜(동률이면 더 최근)
-    target = ref - pd.Timedelta(days=7)
-
-    rows, n_new = [], 0
-    for t, ld in last_dates.items():
-        if ld != ref:
-            continue
-        s = closes[t].dropna()
-        prior = s[s.index <= target]
-        if not len(prior):                     # 기준일 이후 신규상장 -> 순위 대상 제외
-            n_new += 1
-            continue
-        base = prior.iloc[-1]
-        if base <= 0:
-            continue
-        rows.append((t, float(s.iloc[-1] / base - 1) * 100))
-    return pd.DataFrame(rows, columns=["티커", "수익률"]), ref.date(), target.date(), n_new
+    if not cl:
+        return pd.DataFrame(), pd.DataFrame()
+    c, a = pd.DataFrame(cl), pd.DataFrame(ad)
+    for d in (c, a):
+        d.index = pd.to_datetime(d.index)
+    return c.sort_index(), a.reindex(index=c.sort_index().index, columns=c.columns).sort_index()
 
 
 def us_pick(df_sorted, n):
@@ -412,7 +518,31 @@ def us_pick(df_sorted, n):
     return picked, unknown
 
 
-def build_us():
+def us_rows(picked):
+    return [{"rank": i + 1, "ticker": r["티커"], "name": r["종목명"],
+             "ret": round(float(r["수익률"]), 2),
+             "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2),
+             "cap": float(r["시총"])} for i, r in enumerate(picked)]
+
+
+def us_entry(closes, adjs, D, tdates, names):
+    out, unk, n_new, n_final, bdate = {}, 0, 0, 0, None
+    for key, px in (("tr", adjs), ("pr", closes)):
+        res = returns_on(px, closes, D, tdates)
+        if res is None:
+            return None
+        df, bdate, n_new = res
+        df["종목명"] = df["티커"].map(names)
+        n_final = max(n_final, len(df))
+        top, u1 = us_pick(df.sort_values("수익률", ascending=False), TOP_N)
+        worst, u2 = us_pick(df.sort_values("수익률", ascending=True), TOP_N)
+        out[key] = {"top": us_rows(top), "worst": us_rows(worst)}
+        unk += u1 + u2
+    out.update({"base_date": str(bdate), "n_new": n_new, "n_final": n_final, "n_cap_unknown": unk})
+    return out
+
+
+def build_us(old, args):
     us_preflight()
 
     log("[미국] ETF 목록을 받는 중...")
@@ -421,40 +551,53 @@ def build_us():
     is_multi = etfs["종목명"].str.contains(US_EXCLUDE_PATTERN, regex=True) | etfs["티커"].isin(US_EXCLUDE_TICKERS)
     etfs = etfs[~is_multi].reset_index(drop=True)
     n_ex = n_all - len(etfs)
+    names = dict(zip(etfs["티커"], etfs["종목명"]))
     log(f"[미국] ETF {n_all}개 중 레버리지/인버스 {n_ex}개 제외 -> {len(etfs)}개")
 
     log("[미국] 가격을 받는 중... (5분 안팎 걸릴 수 있습니다)")
-    closes = us_download_closes(list(etfs["티커"]))
+    closes, adjs = us_download(list(etfs["티커"]))
     if closes.empty or closes.shape[1] < len(etfs) * US_MIN_DOWNLOAD_RATIO:
         got = 0 if closes.empty else closes.shape[1]
         raise RuntimeError(f"가격을 받은 종목이 부족합니다 ({got}/{len(etfs)}개). 야후 제한 가능성")
 
-    ret, ref_date, target_date, n_new = us_compute_returns(closes)
-    if ref_date is None or len(ret) < US_MIN_RET:
-        raise RuntimeError(f"수익률을 계산할 수 있는 종목이 부족합니다 ({len(ret)}개)")
-    ret = ret.merge(etfs, on="티커")
-    log(f"[미국] 비교 시점: {ref_date} / 1주 전 기준일: {target_date} / 신규상장 {n_new}개 제외 -> {len(ret)}개")
+    # 장중에 실행했다면 아직 끝나지 않은 오늘 일봉은 따로 떼어 '장중' 항목으로만 쓴다
+    partial_ts = None
+    now_et = us_now()
+    if now_et is not None and now_et.weekday() < 5 and now_et.time() < US_READY \
+            and len(closes.index) and closes.index[-1].date() == now_et.date():
+        partial_ts = closes.index[-1]
+        full_c, full_a = closes, adjs
+        closes, adjs = closes.iloc[:-1], adjs.iloc[:-1]
+        log(f"[미국] 장중 실행: {partial_ts.date()} 일봉은 확정 종가가 아니라서 '장중' 항목으로만 사용합니다")
 
-    log("[미국] 시가총액 5천만달러 이상 종목을 고르는 중...")
-    top, unk_t = us_pick(ret.sort_values("수익률", ascending=False), TOP_N)
-    worst, unk_w = us_pick(ret.sort_values("수익률", ascending=True), TOP_N)
+    tdates = trading_dates(closes)
+    if len(tdates) < 5:
+        raise RuntimeError("거래일 데이터가 부족합니다")
 
-    def rows(picked):
-        return [{"rank": i + 1, "ticker": r["티커"], "name": r["종목명"],
-                 "ret": round(float(r["수익률"]), 2), "cap": float(r["시총"])}
-                for i, r in enumerate(picked)]
+    out = {}
+    log("[미국] 비교 시점별 상위/하위 10 계산 중 (시가총액 5천만달러 이상 확인)...")
+    for D in tdates[-NUM_DATES:]:
+        e = us_entry(closes, adjs, D, tdates, names)
+        if e is None:
+            continue
+        if D == tdates[-1] and e["n_final"] < US_MIN_RET:
+            raise RuntimeError(f"수익률을 계산할 수 있는 종목이 부족합니다 ({e['n_final']}개)")
+        out[str(D.date())] = e
+    if not out:
+        raise RuntimeError("계산 가능한 비교 시점이 없습니다")
+    dates = sorted(out, reverse=True)
+    log(f"[미국] 비교 가능 일자 {len(dates)}개, 최신 {dates[0]} (기준일 {out[dates[0]]['base_date']})")
 
-    return {
-        "ref_date": str(ref_date),
-        "target_date": str(target_date),
-        "n_listed": int(n_all),
-        "n_leveraged": int(n_ex),
-        "n_new": int(n_new),
-        "n_final": int(len(ret)),
-        "n_cap_unknown": int(unk_t + unk_w),
-        "top": rows(top),
-        "worst": rows(worst),
-    }
+    intraday = None
+    if partial_ts is not None:
+        e = us_entry(full_c, full_a, partial_ts, tdates + [partial_ts], names)
+        if e is not None:
+            e["date"] = str(partial_ts.date())
+            e["asof"] = dt.datetime.now(KST).isoformat(timespec="minutes")
+            intraday = e
+
+    return {"dates": dates, "default": dates[0], "n_listed": int(n_all), "n_leveraged": int(n_ex),
+            "by_date": out, "intraday": intraday}
 
 
 # =====================================================================
@@ -466,44 +609,57 @@ BUILDERS = {"kr": build_kr, "us": build_us}
 def load_old(path):
     try:
         with open(path, encoding="utf-8") as f:
-            return json.load(f)
+            d = json.load(f)
     except Exception:
         return {}
+    for m in ("kr", "us"):                 # 예전 형식(by_date 없음)은 버리고 새로 만든다
+        if d.get(m) and "by_date" not in d[m]:
+            d[m] = None
+    return d
 
 
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--market", choices=["kr", "us", "all"], default="all")
     ap.add_argument("--out", default=DEFAULT_OUT)
+    ap.add_argument("--cache-dir", default=DEFAULT_CACHE)
     args = ap.parse_args()
 
     old = load_old(args.out)
     data = {"kr": old.get("kr"), "us": old.get("us")}
     failed = False
+    changed = False
 
     for m, fn in BUILDERS.items():
         if args.market not in (m, "all"):
             continue
         try:
-            res = fn()
+            res = fn(data[m], args)
+            if res is None:                      # 갱신할 필요 없음 (휴장 등): 기존 데이터를 그대로 둔다
+                continue
+            changed = True
             res["updated_at"] = dt.datetime.now(KST).isoformat(timespec="seconds")
             res["stale"] = False
             res["error"] = None
             data[m] = res
         except Exception as e:
             failed = True
+            changed = True
             traceback.print_exc()
             msg = f"{type(e).__name__}: {e}"[:300]
             if data[m]:
                 data[m]["stale"] = True            # 직전 데이터는 유지하고 오래됐다는 표시만 남김
                 data[m]["error"] = msg
             else:
-                data[m] = {"stale": True, "error": msg, "top": [], "worst": []}
+                data[m] = {"stale": True, "error": msg, "dates": [], "by_date": {}, "intraday": None}
 
+    if not changed:                              # 아무것도 바뀌지 않았으면 파일을 건드리지 않는다 (불필요한 커밋 방지)
+        log("변경 사항이 없어 data.json을 그대로 둡니다")
+        sys.exit(0)
     data["generated_at"] = dt.datetime.now(KST).isoformat(timespec="seconds")
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w", encoding="utf-8") as f:
-        json.dump(data, f, ensure_ascii=False, indent=1)
+        json.dump(data, f, ensure_ascii=False, separators=(",", ":"))
     log(f"저장: {args.out}")
     sys.exit(1 if failed else 0)
 
