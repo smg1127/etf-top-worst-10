@@ -61,7 +61,8 @@ KR_MIN_FINAL = 100          # 대상 ETF가 이보다 적으면 수집 실패로
 KR_REF_CODE = "069500"      # 거래일 판단용 (KODEX 200)
 
 # ---- 미국 설정 (TW5_US.py와 동일) ----
-MIN_CAP = 50_000_000        # 최소 시가총액(달러) = 5천만달러
+CAP_FLOORS = {"0": 0, "10": 10_000_000, "50": 50_000_000}   # 시총 하한 선택지(달러). "0" = 제한 없음
+DEFAULT_FLOOR = "50"                                          # 화면 기본값 = 원래 스크립트 규칙(5천만달러)
 MAX_CHECK = 300             # 시총 확인을 위해 위(아래)에서부터 최대 몇 개까지 볼지
 CHUNK = 200                 # 진행 상황 표시 단위(종목 수)
 WORKERS = 8                 # 동시 요청 수 (너무 키우면 야후가 제한할 수 있음)
@@ -496,8 +497,8 @@ def us_download(symbols):
     return c.sort_index(), a.reindex(index=c.sort_index().index, columns=c.columns).sort_index()
 
 
-def us_pick(df_sorted, n):
-    """순위 위에서부터 시총을 확인하며 5천만달러 이상인 종목 n개를 고른다"""
+def us_pick(df_sorted, n, floor):
+    """순위 위에서부터 시총을 확인하며 floor(달러) 이상인 종목 n개를 고른다. floor=0이면 시총을 못 구한 종목도 포함"""
     picked, unknown, i = [], 0, 0
     limit = min(len(df_sorted), MAX_CHECK)
     while len(picked) < n and i < limit:
@@ -508,8 +509,9 @@ def us_pick(df_sorted, n):
             cap = caps.get(row["티커"])
             if cap is None:
                 unknown += 1
-                continue
-            if cap >= MIN_CAP:
+                if floor > 0:
+                    continue
+            if floor == 0 or cap >= floor:
                 r = row.copy()
                 r["시총"] = cap
                 picked.append(r)
@@ -522,11 +524,12 @@ def us_rows(picked):
     return [{"rank": i + 1, "ticker": r["티커"], "name": r["종목명"],
              "ret": round(float(r["수익률"]), 2),
              "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2),
-             "cap": float(r["시총"])} for i, r in enumerate(picked)]
+             "cap": (float(r["시총"]) if r["시총"] is not None else None)} for i, r in enumerate(picked)]
 
 
 def us_entry(closes, adjs, D, tdates, names):
-    out, unk, n_new, n_final, bdate = {}, 0, 0, 0, None
+    floors = {k: {} for k in CAP_FLOORS}
+    unk, n_new, n_final, bdate = {k: 0 for k in CAP_FLOORS}, 0, 0, None
     for key, px in (("tr", adjs), ("pr", closes)):
         res = returns_on(px, closes, D, tdates)
         if res is None:
@@ -534,12 +537,15 @@ def us_entry(closes, adjs, D, tdates, names):
         df, bdate, n_new = res
         df["종목명"] = df["티커"].map(names)
         n_final = max(n_final, len(df))
-        top, u1 = us_pick(df.sort_values("수익률", ascending=False), TOP_N)
-        worst, u2 = us_pick(df.sort_values("수익률", ascending=True), TOP_N)
-        out[key] = {"top": us_rows(top), "worst": us_rows(worst)}
-        unk += u1 + u2
-    out.update({"base_date": str(bdate), "n_new": n_new, "n_final": n_final, "n_cap_unknown": unk})
-    return out
+        up, dn = df.sort_values("수익률", ascending=False), df.sort_values("수익률", ascending=True)
+        for fk, fv in CAP_FLOORS.items():                    # 한 번 조회한 시총은 재사용되므로 선택지가 늘어도 부담이 작다
+            top, u1 = us_pick(up, TOP_N, fv)
+            worst, u2 = us_pick(dn, TOP_N, fv)
+            floors[fk][key] = {"top": us_rows(top), "worst": us_rows(worst)}
+            unk[fk] += u1 + u2
+    for fk in floors:
+        floors[fk]["n_cap_unknown"] = unk[fk]
+    return {"base_date": str(bdate), "n_new": n_new, "n_final": n_final, "floors": floors}
 
 
 def build_us(old, args):
@@ -575,7 +581,7 @@ def build_us(old, args):
         raise RuntimeError("거래일 데이터가 부족합니다")
 
     out = {}
-    log("[미국] 비교 시점별 상위/하위 10 계산 중 (시가총액 5천만달러 이상 확인)...")
+    log("[미국] 비교 시점별 상위/하위 10 계산 중 (시가총액 하한 3가지 선택지)...")
     for D in tdates[-NUM_DATES:]:
         e = us_entry(closes, adjs, D, tdates, names)
         if e is None:
@@ -596,7 +602,7 @@ def build_us(old, args):
             e["asof"] = dt.datetime.now(KST).isoformat(timespec="minutes")
             intraday = e
 
-    return {"dates": dates, "default": dates[0], "n_listed": int(n_all), "n_leveraged": int(n_ex),
+    return {"dates": dates, "default": dates[0], "cap_default": DEFAULT_FLOOR, "n_listed": int(n_all), "n_leveraged": int(n_ex),
             "by_date": out, "intraday": intraday}
 
 
