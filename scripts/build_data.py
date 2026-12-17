@@ -83,6 +83,7 @@ US_EXCLUDE_PATTERN = (
     r"\bUltra(?:Pro|Short)\b|\bUltra\b(?![\s-]*Short)"
     r"|(?<![\w.])-?\d(?:\.\d+)?\s*[Xx]\b"
     r"|\bLeverag\w*|\bInverse\b|\bBull\b|\bBear\b|\bDaily Target\b|\bGeared\b|\bDouble\b|\bTriple\b"
+    r"|\bWeeklyPay\b"                      # Roundhill WeeklyPay 계열: 이름에 표시는 없지만 1.2배 레버리지
     r"|\bShort\b(?![\s-]*(?:Term|Duration|Maturity|Dated|Interest|Horizon|Bond|Treasury|Treasuries"
     r"|Government|Gov|Corporate|Municipal|Muni|Credit|Income|Tenor|Float|Dur)\b)"
 )
