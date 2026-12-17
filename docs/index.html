@@ -26,6 +26,7 @@
   .wrap { max-width: 1320px; margin: 0 auto; padding: 28px 16px 48px; }
   header h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.01em; }
   header p { margin: 0; color: var(--muted); }
+  header ul.sub { margin: 0; padding-left: 18px; color: var(--muted); line-height: 1.6; }
   .bar-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 14px; flex-wrap: wrap; }
   .tabs { display: inline-flex; flex-wrap: wrap; background: var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
   .tabs button {
@@ -82,7 +83,10 @@
 <div class="wrap">
   <header>
     <h1>ETF 1주 수익률 상하위 10종목</h1>
-    <p>국내·미국 상장 ETF의 1주 수익률 상위 10종목 및 하위 10종목 (레버리지·인버스 제외, 정규장 종가 기준)</p>
+    <ul class="sub">
+      <li>레버리지·인버스 제외, 정규장 종가 기준</li>
+      <li>시가총액은 국내 ₩100억 이상, 미국 $5천만 이상이 기본값. 필터 변경 가능</li>
+    </ul>
   </header>
 
   <div class="bar-top">
