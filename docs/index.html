@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>ETF 1주 수익률 보드</title>
+<title>ETF 1주 수익률 상하위 10종목</title>
 <style>
   :root {
     --bg: #f6f7f9; --card: #ffffff; --text: #1b1f27; --muted: #667085; --line: #e6e8ec;
@@ -23,7 +23,7 @@
     font-family: -apple-system, "Segoe UI", "Apple SD Gothic Neo", "Malgun Gothic", "Noto Sans KR", sans-serif;
     font-size: 14px; line-height: 1.5;
   }
-  .wrap { max-width: 1240px; margin: 0 auto; padding: 28px 16px 48px; }
+  .wrap { max-width: 1320px; margin: 0 auto; padding: 28px 16px 48px; }
   header h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: -.01em; }
   header p { margin: 0; color: var(--muted); }
   .bar-top { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 22px 0 14px; flex-wrap: wrap; }
@@ -55,15 +55,15 @@
   .card h2 { margin: 0; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
   .card h2 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
   table { width: 100%; border-collapse: collapse; }
-  th, td { padding: 9px 10px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th, td { padding: 9px 7px; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
   tr:last-child td { border-bottom: 0; }
   th { color: var(--muted); font-weight: 500; font-size: 12px; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   td.rank { color: var(--muted); width: 28px; }
   td.tk { font-weight: 600; }
-  td.nm { max-width: 0; width: 100%; min-width: 150px; white-space: normal; }
+  td.nm { max-width: 0; width: 100%; min-width: 120px; white-space: normal; }
   td.nm .nmt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; word-break: break-word; line-height: 1.35; }
-  td.ret { position: relative; font-weight: 600; min-width: 92px; }
+  td.ret { position: relative; font-weight: 600; min-width: 84px; }
   td.ret span { position: relative; z-index: 1; }
   td.ret i { position: absolute; top: 6px; bottom: 6px; right: 0; border-radius: 4px 0 0 4px; }
   td.px { color: var(--muted); }
@@ -80,13 +80,14 @@
 <body>
 <div class="wrap">
   <header>
-    <h1>ETF 1주 수익률 보드</h1>
-    <p>국내·미국 상장 ETF의 1주 수익률 상위 10 / 하위 10 (레버리지·인버스 제외, 정규장 종가 기준)</p>
+    <h1>ETF 1주 수익률 상하위 10종목</h1>
+    <p>국내·미국 상장 ETF의 1주 수익률 상위 10종목 및 하위 10종목 (레버리지·인버스 제외, 정규장 종가 기준)</p>
   </header>
 
   <div class="bar-top">
     <div class="tabs" role="tablist">
-      <button role="tab" id="tab-kr" data-t="kr" aria-selected="true">국내 상장</button>
+      <button role="tab" id="tab-kr-tr" data-t="kr-tr" aria-selected="true">국내 상장 (분배금 반영)</button>
+      <button role="tab" id="tab-kr-pr" data-t="kr-pr" aria-selected="false">국내 상장 (분배금 미반영)</button>
       <button role="tab" id="tab-us-tr" data-t="us-tr" aria-selected="false">미국 상장 (분배금 반영)</button>
       <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장 (분배금 미반영)</button>
     </div>
@@ -115,12 +116,13 @@
   var DEFAULT_INTRADAY = false;
 
   var TABS = {
-    "kr":    { market: "kr", basis: null, label: "국내", sheet: "국내", file: "국내" },
+    "kr-tr": { market: "kr", basis: "tr", label: "국내 (분배금 반영)", sheet: "국내_분배금반영", file: "국내_분배금반영" },
+    "kr-pr": { market: "kr", basis: "pr", label: "국내 (분배금 미반영)", sheet: "국내_분배금미반영", file: "국내_분배금미반영" },
     "us-tr": { market: "us", basis: "tr", label: "미국 (분배금 반영)", sheet: "미국_분배금반영", file: "미국_분배금반영" },
     "us-pr": { market: "us", basis: "pr", label: "미국 (분배금 미반영)", sheet: "미국_분배금미반영", file: "미국_분배금미반영" }
   };
   var DATA = null;
-  var tab = (function () { var h = location.hash.replace("#", ""); if (h === "us") h = "us-tr"; return TABS[h] ? h : "kr"; })();
+  var tab = (function () { var h = location.hash.replace("#", ""); if (h === "us") h = "us-tr"; if (h === "kr") h = "kr-tr"; return TABS[h] ? h : "kr-tr"; })();
   var selCap = { kr: null, us: null };                       // 선택한 시총 하한: "0"(제한 없음) / "10" / "50" ($M)
   var selKey = null;                       // 선택한 비교 시점: 'YYYY-MM-DD' 또는 'intraday'
   var VIEW = null;
@@ -170,21 +172,35 @@
       capKey = (selCap[t.market] && e.floors[selCap[t.market]]) ? selCap[t.market] : (e.floors[d.cap_default] ? d.cap_default : Object.keys(e.floors)[0]);
       src = e.floors[capKey];
     }
-    var rows = t.basis ? src[t.basis] : src;
-    if (!rows) return { d: d };
+    var rows = src[t.basis];
+    if (!rows && t.market === "kr" && t.basis === "pr" && src.top) rows = src;      // 예전 형식 데이터
+    if (!rows) return { d: d, e: e, key: key, missing: true, t: t, top: [], worst: [], capKeys: [], isUS: t.market === "us" };
     return { d: d, key: key, e: e, capKey: capKey, capKeys: e.floors ? Object.keys(e.floors).sort(function (a, b) { return a - b; }) : [], unknown: src.n_cap_unknown,
       nFinal: (src.n_final != null ? src.n_final : e.n_final), top: rows.top || [], worst: rows.worst || [], intraday: key === "intraday", isUS: t.market === "us", t: t,
       showCap: t.market === "us" || (rows.top || []).concat(rows.worst || []).some(function (r) { return r.cap != null; }) };
   }
 
   function priceHeads(v) { return ["기준 종가", v.intraday ? "현재가" : "종가"]; }
+  function divHead(v) { return v.isUS ? "분배금 (달러)" : "분배금 (원)"; }
+  function capHead(v) { return v.isUS ? "시총 (백만달러)" : "시총 (억원)"; }
+  // 분배금 열: 미반영 탭은 모두 '미반영', 반영 탭은 기준일 다음 날~비교일 사이 배당락일의 주당 분배금 합계 (없으면 '-')
+  function fmtDiv(r, v) {
+    if (v.t.basis === "pr") return "미반영";
+    if (r.div == null || !(r.div > 0)) return "-";
+    return v.isUS ? r.div.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })
+                  : r.div.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
+  }
+  function divCell(r, v) {
+    if (v.t.basis === "pr") return "미반영";
+    return (r.div == null || !(r.div > 0)) ? "-" : r.div;
+  }
 
   function makeTable(rows, v) {
     var max = 0;
     rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
     var t = el("table"), head = el("tr"), ph = priceHeads(v);
-    [["#", "rank"], ["티커", ""], ["종목명", ""], ["1주 수익률", "num"], [ph[0], "num"], [ph[1], "num"]]
-      .concat(v.showCap ? [[v.isUS ? "시총($M)" : "시총(억원)", "num"]] : [])
+    [["#", "rank"], ["티커", ""], ["종목명", ""], [ph[0], "num"], [ph[1], "num"], [divHead(v), "num"], ["수익률", "num"]]
+      .concat(v.showCap ? [[capHead(v), "num"]] : [])
       .forEach(function (h) { head.appendChild(el("th", h[1], h[0])); });
     var thead = el("thead"); thead.appendChild(head); t.appendChild(thead);
     var tb = el("tbody");
@@ -193,12 +209,13 @@
       tr.appendChild(el("td", "rank", r.rank));
       tr.appendChild(el("td", "tk", r.ticker));
       var nm = el("td", "nm"); nm.title = r.name; nm.appendChild(el("span", "nmt", r.name)); tr.appendChild(nm);
+      tr.appendChild(el("td", "num px", fmtPx(r.base, v.isUS)));
+      tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
+      tr.appendChild(el("td", "num px", fmtDiv(r, v)));
       var rt = el("td", "num ret");
       var sp = el("span", r.ret >= 0 ? "pos" : "neg", fmtRet(r.ret));
       var bar = el("i"); bar.style.width = (max ? Math.max(4, Math.abs(r.ret) / max * 100) : 0) + "%";
       rt.appendChild(sp); rt.appendChild(bar); tr.appendChild(rt);
-      tr.appendChild(el("td", "num px", fmtPx(r.base, v.isUS)));
-      tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
       if (v.showCap) tr.appendChild(el("td", "num", fmtCap(r.cap, v.isUS)));
       tb.appendChild(tr);
     });
@@ -250,6 +267,16 @@
     grid.textContent = ""; meta.textContent = ""; notes.textContent = ""; $("banner").textContent = "";
     grid.style.display = "";
 
+    if (v.missing) {                                          // 이 탭의 순위 데이터가 없는 경우 (예: 국내 분배금 수집 실패)
+      $("updated").textContent = d.updated_at ? "갱신 " + fmtTime(d.updated_at) : "";
+      var why = (v.t.market === "kr" && d.div_error)
+        ? "국내 분배금(예탁결제원 SEIBRO)을 받지 못해 분배금 반영 순위를 만들지 못했습니다. '국내 상장 (분배금 미반영)' 탭은 정상 제공됩니다. (" + d.div_error + ")"
+        : "이 탭의 데이터가 아직 없습니다. 데이터 갱신(Actions)을 한 번 실행해 주세요.";
+      $("banner").appendChild(el("div", "banner", "⚠ " + why));
+      var g0 = el("div", "card"); g0.appendChild(el("div", "empty", "표시할 데이터가 없습니다."));
+      grid.style.display = "block"; grid.appendChild(g0);
+      return;
+    }
     if (!d || !d.by_date || !v.e) {
       $("updated").textContent = "";
       if (d && d.error) $("banner").appendChild(el("div", "banner", "⚠ 데이터를 만들지 못했습니다. (" + d.error + ")"));
@@ -285,23 +312,11 @@
     grid.appendChild(card("하위 10", "var(--down)", v.worst, v));
 
     var N = [];
-    N.push("정규장 종가 기준입니다 (시간외 거래 제외). 기준일이 휴장이면 그 이전 마지막 거래일 종가를 사용하고, 비교 시점을 바꾸면 1주 전 기준일도 자동으로 바뀝니다.");
-    if (v.isUS) {
-      if (v.t.basis === "tr") N.push("수익률은 분배금(배당·분배)을 반영한 수정종가 기준입니다. '기준 종가'·'종가' 열은 실제 종가라서 수익률과 직접 맞아떨어지지 않을 수 있습니다. 야후 데이터 기준이라 분배금이 누락·지연된 종목이 있을 수 있습니다.");
-      else N.push("분배금을 반영하지 않은 가격 수익률입니다. 분배락으로 가격이 떨어진 종목은 실제보다 낮게 나옵니다.");
-      if (v.capKey != null && v.capKeys.length > 1) {
-        N.push("시가총액(순자산) 하한: " + capLabel(v.capKey, true) + ". 원래 기준은 $50M 이상이며, 하한을 낮추면 소형 ETF가 포함되어 순위가 크게 달라질 수 있습니다. 시총은 현재 시점 값이며 과거 비교 시점에도 같은 기준을 씁니다." +
-          (v.capKey === "0" ? " '제한 없음'에서는 시총을 확인하지 못한 종목도 시총 칸을 '-'로 두고 포함합니다." : ""));
-      }
-      if (v.e.provisional && v.e.coverage) {
-        N.push("⚠ 이 날짜는 Yahoo Finance 반영이 덜 끝난 잠정 값입니다. " + v.e.coverage.of.toLocaleString() + "개 종목 중 " + (v.e.coverage.of - v.e.coverage.n).toLocaleString() + "개 종목은 종가가 아직 없어 순위가 달라질 수 있습니다. 잠시 뒤 데이터를 다시 갱신하면 채워집니다.");
-      }
-    } else {
-      N.push("분배금을 반영하지 않은 가격 수익률입니다.");
-      if (v.capKeys.length > 1) N.push("시가총액 하한: " + capLabel(v.capKey, false) + " (네이버 기준 현재 시총). 시총을 확인하지 못한 종목은 '제한 없음'에서만 포함됩니다.");
-    }
-    N.push("레버리지·인버스는 종목명 패턴으로 제외하므로 일부 누락·오분류가 있을 수 있습니다.");
-    if (v.intraday) N.push("'장중' 항목은 마감 전 중간 값입니다. 장이 끝나면 그 날짜는 종가 기준으로 확정됩니다.");
+    N.push("정규장 종가 기준(기준일 휴장 시 그 이전 마지막 거래일 종가 기준). 비교 시점 변경 시 기준일 자동 변환");
+    N.push(v.t.basis === "tr" ? "수익률은 분배금(배당·분배) 반영된 재투자 수익률(수정 종가 기준)"
+                              : "수익률은 분배금 미반영된 가격 수익률(단순 종가 기준)");
+    N.push(v.isUS ? "레버리지·인버스는 종목명 패턴으로 제외 (Ultra, 2X·3X, Leverage, Inverse, Bull, Bear, Short, WeeklyPay 등)"
+                  : "레버리지·인버스는 종목명 패턴으로 제외 (레버리지, 인버스, 곱버스, 2X·○배, Leverage, Inverse, Bull, Bear 등)");
     N.forEach(function (t) { notes.appendChild(el("li", "", t)); });
   }
 
@@ -312,16 +327,16 @@
 
   // ---- 표 데이터를 2차원 배열로 (복사·엑셀 공용) ----
   function blocks() {
-    var v = VIEW; if (!v || !v.e) return null;
-    var ph = priceHeads(v), head = ["순위", "티커", "종목명", "1주 수익률(%)", ph[0], ph[1]].concat(v.showCap ? [v.isUS ? "시총($M)" : "시총(억원)"] : []);
+    var v = VIEW; if (!v || !v.e || v.missing) return null;
+    var ph = priceHeads(v), head = ["순위", "티커", "종목명", ph[0], ph[1], divHead(v), "수익률(%)"].concat(v.showCap ? [capHead(v)] : []);
     var cmp = (v.intraday ? fmtDate(v.e.date || v.d.intraday.date) + " 장중 현재가" : fmtDate(v.key) + " 종가");
-    var desc = fmtDate(v.e.base_date) + " 종가 → " + cmp + (v.isUS ? (v.t.basis === "tr" ? ", 분배금 반영" : ", 분배금 미반영") : "") + (v.capKeys.length > 1 ? ", 시총 " + capLabel(v.capKey, v.isUS) : "");
+    var desc = fmtDate(v.e.base_date) + " 종가 → " + cmp + (v.t.basis === "tr" ? ", 분배금 반영" : ", 분배금 미반영") + (v.capKeys.length > 1 ? ", 시총 " + capLabel(v.capKey, v.isUS) : "");
     return [["상위", v.top], ["하위", v.worst]].map(function (b) {
       return { title: "1주 수익률 " + b[0] + " 10 (" + desc + ")", head: head, rows: (b[1] || []) };
     });
   }
   function rowArr(r, v) {
-    return [r.rank, r.ticker, r.name, r.ret, r.base, r.last].concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) : Math.round(r.cap))] : []);
+    return [r.rank, r.ticker, r.name, r.base, r.last, divCell(r, v), r.ret].concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) : Math.round(r.cap))] : []);
   }
 
   function toTSV() {
@@ -331,7 +346,7 @@
       out.push(b.title); out.push(b.head.join("\t"));
       b.rows.forEach(function (r) {
         var a = rowArr(r, v);
-        a[3] = v.isUS ? fmtRet(r.ret) : r.ret.toFixed(2);
+        a[6] = v.isUS ? fmtRet(r.ret) : r.ret.toFixed(2);
         out.push(a.join("\t"));
       });
       out.push("");
@@ -368,13 +383,14 @@
     var base = "ETF_1주수익률_" + v.t.file + "_" + ymd + (v.intraday ? "_장중" : "") + (v.capKeys.length > 1 ? "_시총" + (v.capKey === "0" ? "무제한" : v.capKey + (v.isUS ? "M" : "억")) : "");
     if (window.XLSX) {
       var ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws["!cols"] = [{ wch: 6 }, { wch: 10 }, { wch: 44 }, { wch: 14 }, { wch: 12 }, { wch: 12 }].concat(v.showCap ? [{ wch: 12 }] : []);
+      ws["!cols"] = [{ wch: 6 }, { wch: 10 }, { wch: 44 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }].concat(v.showCap ? [{ wch: 14 }] : []);
       Object.keys(ws).forEach(function (k) {
         if (k[0] === "!" || typeof ws[k].v !== "number") return;
         var col = k.replace(/[0-9]/g, "");
-        if (col === "D") ws[k].z = "0.00";
-        if (col === "E" || col === "F") ws[k].z = v.isUS ? "#,##0.00" : "#,##0";
-        if (col === "G") ws[k].z = "#,##0";
+        if (col === "D" || col === "E") ws[k].z = v.isUS ? "#,##0.00" : "#,##0";
+        if (col === "F") ws[k].z = v.isUS ? "0.000" : "#,##0.##";
+        if (col === "G") ws[k].z = "0.00";
+        if (col === "H") ws[k].z = "#,##0";
       });
       var wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, v.t.sheet);
