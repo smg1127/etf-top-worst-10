@@ -2,14 +2,16 @@ name: Update ETF data
 
 on:
   schedule:
-    # 국내: 평일 한국시간 16:20 (장 마감 후)  = UTC 07:20
+    # 국내 장중: 평일 한국시간 09:00~15:50, 10분마다 (UTC 00:00~06:50). 장 마감 후 15:40, 15:50 실행은 종가 확정 계산
+    - cron: "*/10 0-6 * * 1-5"
+    # 국내 마감 확인: 평일 한국시간 16:20 = UTC 07:20
     - cron: "20 7 * * 1-5"
-    # 미국: 한국시간 화~토 07:30 (미국장 마감 후, 서머타임 여부와 무관)  = UTC 22:30 월~금
+    # 미국 마감 후: 한국시간 화~토 07:30 (서머타임 여부와 무관) = UTC 월~금 22:30
     - cron: "30 22 * * 1-5"
   workflow_dispatch:
     inputs:
       market:
-        description: "갱신할 시장 (kr / us / all)"
+        description: "갱신할 시장 (kr / us / all). 장중에 실행하면 '장중(현재가)' 항목이 함께 만들어집니다"
         default: "all"
         type: choice
         options: [all, kr, us]
@@ -26,7 +28,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      MARKET: ${{ github.event.schedule == '20 7 * * 1-5' && 'kr' || (github.event.schedule == '30 22 * * 1-5' && 'us' || github.event.inputs.market || 'all') }}
+      # 스케줄: 22:30(UTC)은 미국, 나머지는 국내 / 수동 실행: 선택한 시장
+      MARKET: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 22 * * 1-5' && 'us' || 'kr') || github.event.inputs.market || 'all' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -36,6 +39,16 @@ jobs:
           cache: pip
 
       - run: pip install -r requirements.txt
+
+      - name: Set KST date
+        id: kst
+        run: echo "d=$(TZ=Asia/Seoul date +%F)" >> "$GITHUB_OUTPUT"
+
+      # 국내 일봉 캐시: 같은 날 장중 실행(10분마다)이 900여 개 종목을 매번 다시 받지 않도록
+      - uses: actions/cache@v4
+        with:
+          path: cache
+          key: kr-daily-${{ steps.kst.outputs.d }}
 
       - name: Build data.json
         run: python scripts/build_data.py --market "$MARKET"
