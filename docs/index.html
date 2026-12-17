@@ -122,7 +122,7 @@
   };
   var DATA = null;
   var tab = (function () { var h = location.hash.replace("#", ""); if (h === "us") h = "us-tr"; if (h === "kr") h = "kr-pr"; return TABS[h] ? h : "kr-pr"; })();
-  var selCap = { kr: null, us: null };                       // 선택한 시총 하한: "0"(제한 없음) / "10" / "50" ($M)
+  var selCap = { kr: null, us: null };                       // 선택한 시총 하한: "0"(제한 없음) / 미국 "10","30","50" ($M) / 국내 억원
   var selKey = null;                       // 선택한 비교 시점: 'YYYY-MM-DD' 또는 'intraday'
   var VIEW = null;
 
@@ -140,10 +140,14 @@
     return fmtDate(s) + " (" + WD[d.getDay()] + ")";
   }
   function fmtRet(v) { return (v > 0 ? "+" : "") + v.toFixed(2) + "%"; }
-  function fmtCap(c, isUS) { return c == null ? "-" : (isUS ? Math.round(c / 1e6) : Math.round(c)).toLocaleString("en-US"); }
+  function fmtCap(c, isUS) {
+    if (c == null) return "-";
+    return isUS ? (c / 1e8).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : Math.round(c).toLocaleString("en-US");
+  }
   function capLabel(k, isUS) {
     if (k === "0") return "제한 없음";
-    return isUS ? "$" + (+k).toLocaleString("en-US") + "M 이상" : (+k).toLocaleString("ko-KR") + "억원 이상";
+    if (isUS) { var m = { "10": "$1천만", "30": "$3천만", "50": "$5천만", "100": "$1억" }; return (m[k] || "$" + (+k).toLocaleString("en-US") + "M") + " 이상"; }
+    return "₩" + String(+k) + "억 이상";
   }
   function fmtPx(v, isUS) {
     return isUS ? v.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })
@@ -181,7 +185,7 @@
 
   function priceHeads(v) { return ["기준 종가", v.intraday ? "현재가" : "종가"]; }
   function divHead(v) { return v.isUS ? "분배금 (달러)" : "분배금 (원)"; }
-  function capHead(v) { return v.isUS ? "시총 (백만달러)" : "시총 (억원)"; }
+  function capHead(v) { return v.isUS ? "시가총액 (억달러)" : "시가총액 (억원)"; }
   // 분배금 열: 미반영 탭은 모두 '미반영', 반영 탭은 기준일 다음 날~비교일 사이 배당락일의 주당 분배금 합계 (없으면 '-')
   function fmtDiv(r, v) {
     if (v.t.basis === "pr") return "미반영";
@@ -305,7 +309,7 @@
     if (v.intraday) { m1.appendChild(document.createTextNode(" ")); m1.appendChild(el("span", "badge", "장중")); }
     meta.appendChild(m1);
     if (v.capKeys.length > 1) {
-      var m2 = el("span"); m2.appendChild(document.createTextNode("시총 하한")); m2.appendChild(buildCapSelect(v)); meta.appendChild(m2);
+      var m2 = el("span"); m2.appendChild(document.createTextNode("시가총액 하한")); m2.appendChild(buildCapSelect(v)); meta.appendChild(m2);
     }
     function add(label, val) { var s = el("span"); s.appendChild(document.createTextNode(label + " ")); s.appendChild(el("b", "", val)); meta.appendChild(s); }
     add("1주 전 기준일", fmtDate(v.e.base_date) + " 종가");
@@ -336,13 +340,13 @@
     var v = VIEW; if (!v || !v.e || v.missing) return null;
     var ph = priceHeads(v), head = ["순위", "티커", "종목명", ph[0], ph[1]].concat(v.t.basis === "tr" ? [divHead(v)] : []).concat(["수익률(%)"]).concat(v.showCap ? [capHead(v)] : []);
     var cmp = (v.intraday ? fmtDate(v.e.date || v.d.intraday.date) + " 장중 현재가" : fmtDate(v.key) + " 종가");
-    var desc = fmtDate(v.e.base_date) + " 종가 → " + cmp + (v.t.basis === "tr" ? ", 분배금 반영" : ", 분배금 미반영") + (v.capKeys.length > 1 ? ", 시총 " + capLabel(v.capKey, v.isUS) : "");
+    var desc = fmtDate(v.e.base_date) + " 종가 → " + cmp + (v.t.basis === "tr" ? ", 분배금 반영" : ", 분배금 미반영") + (v.capKeys.length > 1 ? ", 시가총액 " + capLabel(v.capKey, v.isUS) : "");
     return [["상위", v.top], ["하위", v.worst]].map(function (b) {
       return { title: "1주 수익률 " + b[0] + " 10 (" + desc + ")", head: head, rows: (b[1] || []) };
     });
   }
   function rowArr(r, v) {
-    return [r.rank, r.ticker, r.name, r.base, r.last].concat(v.t.basis === "tr" ? [divCell(r, v)] : []).concat([r.ret]).concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) : Math.round(r.cap))] : []);
+    return [r.rank, r.ticker, r.name, r.base, r.last].concat(v.t.basis === "tr" ? [divCell(r, v)] : []).concat([r.ret]).concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) / 100 : Math.round(r.cap))] : []);
   }
 
   function toTSV() {
@@ -386,7 +390,7 @@
       aoa.push([]);
     });
     var ymd = (v.intraday ? (v.e.date || v.d.intraday.date) : v.key).replace(/-/g, "").slice(2);
-    var base = "ETF_1주수익률_" + v.t.file + "_" + ymd + (v.intraday ? "_장중" : "") + (v.capKeys.length > 1 ? "_시총" + (v.capKey === "0" ? "무제한" : v.capKey + (v.isUS ? "M" : "억")) : "");
+    var base = "ETF_1주수익률_" + v.t.file + "_" + ymd + (v.intraday ? "_장중" : "") + (v.capKeys.length > 1 ? "_시가총액" + (v.capKey === "0" ? "무제한" : v.capKey + (v.isUS ? "M" : "억")) : "");
     if (window.XLSX) {
       var ws = XLSX.utils.aoa_to_sheet(aoa);
       var hasDiv = v.t.basis === "tr", cF = hasDiv ? "F" : null, cR = hasDiv ? "G" : "F", cC = hasDiv ? "H" : "G";
@@ -397,7 +401,7 @@
         if (col === "D" || col === "E") ws[k].z = v.isUS ? "#,##0.00" : "#,##0";
         if (cF && col === cF) ws[k].z = v.isUS ? "0.000" : "#,##0.##";
         if (col === cR) ws[k].z = "0.00";
-        if (col === cC) ws[k].z = "#,##0";
+        if (col === cC) ws[k].z = v.isUS ? "#,##0.00" : "#,##0";
       });
       var wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, v.t.sheet);
