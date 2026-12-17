@@ -314,7 +314,7 @@
     function add(label, val) { var s = el("span"); s.appendChild(document.createTextNode(label + " ")); s.appendChild(el("b", "", val)); meta.appendChild(s); }
     add("1주 전 기준일", fmtDate(v.e.base_date) + " 종가");
     add("대상", (v.nFinal || 0).toLocaleString() + "개");
-    add("신규상장 제외", (v.e.n_new || 0) + "개");
+    add("금주 신규상장 제외", (v.e.n_new || 0) + "개");
     if (d.n_leveraged != null) add("레버리지·인버스 제외", d.n_leveraged + "개");
     $("updated").textContent = d.updated_at ? "갱신 " + fmtTime(d.updated_at) : "";
 
