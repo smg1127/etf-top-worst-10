@@ -30,7 +30,7 @@
   .tabs { display: inline-flex; flex-wrap: wrap; background: var(--line); border-radius: 10px; padding: 3px; gap: 2px; }
   .tabs button {
     border: 0; background: transparent; color: var(--muted); font: inherit; font-weight: 600;
-    padding: 7px 16px; border-radius: 8px; cursor: pointer; white-space: nowrap;
+    padding: 7px 16px; border-radius: 8px; cursor: pointer; white-space: nowrap; text-align: center; line-height: 1.3;
   }
   .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
   .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
@@ -86,10 +86,10 @@
 
   <div class="bar-top">
     <div class="tabs" role="tablist">
-      <button role="tab" id="tab-kr-tr" data-t="kr-tr" aria-selected="true">국내 상장 (분배금 반영)</button>
-      <button role="tab" id="tab-kr-pr" data-t="kr-pr" aria-selected="false">국내 상장 (분배금 미반영)</button>
-      <button role="tab" id="tab-us-tr" data-t="us-tr" aria-selected="false">미국 상장 (분배금 반영)</button>
-      <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장 (분배금 미반영)</button>
+      <button role="tab" id="tab-kr-tr" data-t="kr-tr" aria-selected="true">국내 상장<br>(분배금 반영)</button>
+      <button role="tab" id="tab-kr-pr" data-t="kr-pr" aria-selected="false">국내 상장<br>(분배금 미반영)</button>
+      <button role="tab" id="tab-us-tr" data-t="us-tr" aria-selected="false">미국 상장<br>(분배금 반영)</button>
+      <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장<br>(분배금 미반영)</button>
     </div>
     <div class="actions">
       <span class="updated" id="updated"></span>
@@ -201,7 +201,12 @@
     var t = el("table"), head = el("tr"), ph = priceHeads(v);
     [["#", "rank"], ["티커", ""], ["종목명", ""], [ph[0], "num"], [ph[1], "num"], [divHead(v), "num"], ["수익률", "num"]]
       .concat(v.showCap ? [[capHead(v), "num"]] : [])
-      .forEach(function (h) { head.appendChild(el("th", h[1], h[0])); });
+      .forEach(function (h) {
+        var th = el("th", h[1]), m = h[0].match(/^(.+?) (\(.+\))$/);
+        if (m) { th.appendChild(document.createTextNode(m[1])); th.appendChild(el("br")); th.appendChild(document.createTextNode(m[2])); }
+        else th.textContent = h[0];
+        head.appendChild(th);
+      });
     var thead = el("thead"); thead.appendChild(head); t.appendChild(thead);
     var tb = el("tbody");
     rows.forEach(function (r) {
@@ -315,8 +320,8 @@
     N.push("정규장 종가 기준(기준일 휴장 시 그 이전 마지막 거래일 종가 기준). 비교 시점 변경 시 기준일 자동 변환");
     N.push(v.t.basis === "tr" ? "수익률은 분배금(배당·분배) 반영된 재투자 수익률(수정 종가 기준)"
                               : "수익률은 분배금 미반영된 가격 수익률(단순 종가 기준)");
-    N.push(v.isUS ? "레버리지·인버스는 종목명 패턴으로 제외 (Ultra, 2X·3X, Leverage, Inverse, Bull, Bear, Short, WeeklyPay 등)"
-                  : "레버리지·인버스는 종목명 패턴으로 제외 (레버리지, 인버스, 곱버스, 2X·○배, Leverage, Inverse, Bull, Bear 등)");
+    N.push(v.isUS ? "레버리지·인버스는 종목명 패턴으로 제외(Ultra, 2X·3X, Leverage, Inverse, Bull, Bear, Short, WeeklyPay 등)"
+                  : "레버리지·인버스는 종목명 패턴으로 제외(레버리지, 인버스, 곱버스, 2X·○배, Leverage, Inverse, Bull, Bear 등)");
     N.forEach(function (t) { notes.appendChild(el("li", "", t)); });
   }
 
