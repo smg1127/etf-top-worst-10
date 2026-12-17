@@ -59,6 +59,7 @@
   tr:last-child td { border-bottom: 0; }
   th { color: var(--muted); font-weight: 500; font-size: 12px; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+  th, th.num, th.rank { text-align: center; }
   td.rank { color: var(--muted); width: 28px; }
   td.tk { font-weight: 600; }
   td.nm { max-width: 0; width: 100%; min-width: 120px; white-space: normal; }
@@ -87,9 +88,9 @@
   <div class="bar-top">
     <div class="tabs" role="tablist">
       <button role="tab" id="tab-kr-tr" data-t="kr-tr" aria-selected="true">국내 상장<br>(분배금 반영)</button>
-      <button role="tab" id="tab-kr-pr" data-t="kr-pr" aria-selected="false">국내 상장<br>(분배금 미반영)</button>
+      <button role="tab" id="tab-kr-pr" data-t="kr-pr" aria-selected="false">국내 상장<br>(단순 수익률)</button>
       <button role="tab" id="tab-us-tr" data-t="us-tr" aria-selected="false">미국 상장<br>(분배금 반영)</button>
-      <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장<br>(분배금 미반영)</button>
+      <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장<br>(단순 수익률)</button>
     </div>
     <div class="actions">
       <span class="updated" id="updated"></span>
@@ -117,9 +118,9 @@
 
   var TABS = {
     "kr-tr": { market: "kr", basis: "tr", label: "국내 (분배금 반영)", sheet: "국내_분배금반영", file: "국내_분배금반영" },
-    "kr-pr": { market: "kr", basis: "pr", label: "국내 (분배금 미반영)", sheet: "국내_분배금미반영", file: "국내_분배금미반영" },
+    "kr-pr": { market: "kr", basis: "pr", label: "국내 (단순 수익률)", sheet: "국내_단순수익률", file: "국내_단순수익률" },
     "us-tr": { market: "us", basis: "tr", label: "미국 (분배금 반영)", sheet: "미국_분배금반영", file: "미국_분배금반영" },
-    "us-pr": { market: "us", basis: "pr", label: "미국 (분배금 미반영)", sheet: "미국_분배금미반영", file: "미국_분배금미반영" }
+    "us-pr": { market: "us", basis: "pr", label: "미국 (단순 수익률)", sheet: "미국_단순수익률", file: "미국_단순수익률" }
   };
   var DATA = null;
   var tab = (function () { var h = location.hash.replace("#", ""); if (h === "us") h = "us-tr"; if (h === "kr") h = "kr-tr"; return TABS[h] ? h : "kr-tr"; })();
@@ -199,7 +200,9 @@
     var max = 0;
     rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
     var t = el("table"), head = el("tr"), ph = priceHeads(v);
-    [["#", "rank"], ["티커", ""], ["종목명", ""], [ph[0], "num"], [ph[1], "num"], [divHead(v), "num"], ["수익률", "num"]]
+    [["#", "rank"], ["티커", ""], ["종목명", ""], [ph[0], "num"], [ph[1], "num"]]
+      .concat(v.t.basis === "tr" ? [[divHead(v), "num"]] : [])
+      .concat([["수익률", "num"]])
       .concat(v.showCap ? [[capHead(v), "num"]] : [])
       .forEach(function (h) {
         var th = el("th", h[1]), m = h[0].match(/^(.+?) (\(.+\))$/);
@@ -216,7 +219,7 @@
       var nm = el("td", "nm"); nm.title = r.name; nm.appendChild(el("span", "nmt", r.name)); tr.appendChild(nm);
       tr.appendChild(el("td", "num px", fmtPx(r.base, v.isUS)));
       tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
-      tr.appendChild(el("td", "num px", fmtDiv(r, v)));
+      if (v.t.basis === "tr") tr.appendChild(el("td", "num px", fmtDiv(r, v)));
       var rt = el("td", "num ret");
       var sp = el("span", r.ret >= 0 ? "pos" : "neg", fmtRet(r.ret));
       var bar = el("i"); bar.style.width = (max ? Math.max(4, Math.abs(r.ret) / max * 100) : 0) + "%";
@@ -275,7 +278,7 @@
     if (v.missing) {                                          // 이 탭의 순위 데이터가 없는 경우 (예: 국내 분배금 수집 실패)
       $("updated").textContent = d.updated_at ? "갱신 " + fmtTime(d.updated_at) : "";
       var why = (v.t.market === "kr" && d.div_error)
-        ? "국내 분배금(예탁결제원 SEIBRO)을 받지 못해 분배금 반영 순위를 만들지 못했습니다. '국내 상장 (분배금 미반영)' 탭은 정상 제공됩니다. (" + d.div_error + ")"
+        ? "국내 분배금(예탁결제원 SEIBRO)을 받지 못해 분배금 반영 순위를 만들지 못했습니다. '국내 상장 (단순 수익률)' 탭은 정상 제공됩니다. (" + d.div_error + ")"
         : "이 탭의 데이터가 아직 없습니다. 데이터 갱신(Actions)을 한 번 실행해 주세요.";
       $("banner").appendChild(el("div", "banner", "⚠ " + why));
       var g0 = el("div", "card"); g0.appendChild(el("div", "empty", "표시할 데이터가 없습니다."));
@@ -333,7 +336,7 @@
   // ---- 표 데이터를 2차원 배열로 (복사·엑셀 공용) ----
   function blocks() {
     var v = VIEW; if (!v || !v.e || v.missing) return null;
-    var ph = priceHeads(v), head = ["순위", "티커", "종목명", ph[0], ph[1], divHead(v), "수익률(%)"].concat(v.showCap ? [capHead(v)] : []);
+    var ph = priceHeads(v), head = ["순위", "티커", "종목명", ph[0], ph[1]].concat(v.t.basis === "tr" ? [divHead(v)] : []).concat(["수익률(%)"]).concat(v.showCap ? [capHead(v)] : []);
     var cmp = (v.intraday ? fmtDate(v.e.date || v.d.intraday.date) + " 장중 현재가" : fmtDate(v.key) + " 종가");
     var desc = fmtDate(v.e.base_date) + " 종가 → " + cmp + (v.t.basis === "tr" ? ", 분배금 반영" : ", 분배금 미반영") + (v.capKeys.length > 1 ? ", 시총 " + capLabel(v.capKey, v.isUS) : "");
     return [["상위", v.top], ["하위", v.worst]].map(function (b) {
@@ -341,7 +344,7 @@
     });
   }
   function rowArr(r, v) {
-    return [r.rank, r.ticker, r.name, r.base, r.last, divCell(r, v), r.ret].concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) : Math.round(r.cap))] : []);
+    return [r.rank, r.ticker, r.name, r.base, r.last].concat(v.t.basis === "tr" ? [divCell(r, v)] : []).concat([r.ret]).concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) : Math.round(r.cap))] : []);
   }
 
   function toTSV() {
@@ -351,7 +354,7 @@
       out.push(b.title); out.push(b.head.join("\t"));
       b.rows.forEach(function (r) {
         var a = rowArr(r, v);
-        a[6] = v.isUS ? fmtRet(r.ret) : r.ret.toFixed(2);
+        a[v.t.basis === "tr" ? 6 : 5] = v.isUS ? fmtRet(r.ret) : r.ret.toFixed(2);
         out.push(a.join("\t"));
       });
       out.push("");
@@ -388,14 +391,15 @@
     var base = "ETF_1주수익률_" + v.t.file + "_" + ymd + (v.intraday ? "_장중" : "") + (v.capKeys.length > 1 ? "_시총" + (v.capKey === "0" ? "무제한" : v.capKey + (v.isUS ? "M" : "억")) : "");
     if (window.XLSX) {
       var ws = XLSX.utils.aoa_to_sheet(aoa);
-      ws["!cols"] = [{ wch: 6 }, { wch: 10 }, { wch: 44 }, { wch: 12 }, { wch: 12 }, { wch: 14 }, { wch: 10 }].concat(v.showCap ? [{ wch: 14 }] : []);
+      var hasDiv = v.t.basis === "tr", cF = hasDiv ? "F" : null, cR = hasDiv ? "G" : "F", cC = hasDiv ? "H" : "G";
+      ws["!cols"] = [{ wch: 6 }, { wch: 10 }, { wch: 44 }, { wch: 12 }, { wch: 12 }].concat(hasDiv ? [{ wch: 14 }] : []).concat([{ wch: 10 }]).concat(v.showCap ? [{ wch: 14 }] : []);
       Object.keys(ws).forEach(function (k) {
         if (k[0] === "!" || typeof ws[k].v !== "number") return;
         var col = k.replace(/[0-9]/g, "");
         if (col === "D" || col === "E") ws[k].z = v.isUS ? "#,##0.00" : "#,##0";
-        if (col === "F") ws[k].z = v.isUS ? "0.000" : "#,##0.##";
-        if (col === "G") ws[k].z = "0.00";
-        if (col === "H") ws[k].z = "#,##0";
+        if (cF && col === cF) ws[k].z = v.isUS ? "0.000" : "#,##0.##";
+        if (col === cR) ws[k].z = "0.00";
+        if (col === cC) ws[k].z = "#,##0";
       });
       var wb = XLSX.utils.book_new();
       XLSX.utils.book_append_sheet(wb, ws, v.t.sheet);
