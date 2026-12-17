@@ -82,6 +82,11 @@ SEIBRO_URL = "https://seibro.or.kr/websquare/engine/proworks/callServletService.
 SEIBRO_REFERER = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/etf/BIP_CNTS06030V.xml&menuNo=179"
 SEIBRO_TASK = "ksd.safe.bip.cnts.etf.process.EtfExerInfoPTask"
 SEIBRO_PAGE = 30            # 화면과 같은 30건 단위로 받는다
+KR_DIVIDENDS = False        # GitHub 서버에서 SEIBRO 접속이 막혀 있어 국내 분배금 반영은 사용하지 않음 (True로 바꾸면 다시 시도)
+
+
+class _Skip(Exception):
+    pass
 
 # 종목명에 아래 패턴이 있으면 '1배가 아닌 ETF'로 보고 제외
 KR_EXCLUDE_PATTERN = (
@@ -486,10 +491,14 @@ def build_kr(old, args):
     cal = list(tdates) + ([ts_today] if (in_session and has_today_bar and ts_today > tdates[-1]) else [])
     divs, div_error = None, None
     try:
+        if not KR_DIVIDENDS:
+            raise _Skip()
         d_from = (tdates[-min(NUM_DATES, len(tdates))] - pd.Timedelta(days=15)).date()
         rows = kr_dividends_cached(d_from, today + dt.timedelta(days=8), in_session, today, args.cache_dir)
         divs = kr_ex_dates(rows, cal)
         log(f"[국내] 분배금 {len(rows)}건 확보 (분배락일 반영 종목 {len(divs)}개)")
+    except _Skip:
+        pass                                              # 국내는 분배금 반영 순위를 제공하지 않음(수집 안 함)
     except Exception as e:
         div_error = f"{type(e).__name__}: {e}"[:420]
         log(f"[국내] 분배금 수집 실패 -> 분배금 반영 탭 제외: {div_error}")
