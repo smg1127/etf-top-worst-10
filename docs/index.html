@@ -87,10 +87,9 @@
 
   <div class="bar-top">
     <div class="tabs" role="tablist">
-      <button role="tab" id="tab-kr-tr" data-t="kr-tr" aria-selected="true">국내 상장<br>(분배금 반영)</button>
-      <button role="tab" id="tab-kr-pr" data-t="kr-pr" aria-selected="false">국내 상장<br>(단순 수익률)</button>
+      <button role="tab" id="tab-kr-pr" data-t="kr-pr" aria-selected="true">국내 상장</button>
       <button role="tab" id="tab-us-tr" data-t="us-tr" aria-selected="false">미국 상장<br>(분배금 반영)</button>
-      <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장<br>(단순 수익률)</button>
+      <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장<br>(분배금 미반영)</button>
     </div>
     <div class="actions">
       <span class="updated" id="updated"></span>
@@ -117,13 +116,12 @@
   var DEFAULT_INTRADAY = false;
 
   var TABS = {
-    "kr-tr": { market: "kr", basis: "tr", label: "국내 (분배금 반영)", sheet: "국내_분배금반영", file: "국내_분배금반영" },
-    "kr-pr": { market: "kr", basis: "pr", label: "국내 (단순 수익률)", sheet: "국내_단순수익률", file: "국내_단순수익률" },
+    "kr-pr": { market: "kr", basis: "pr", label: "국내", sheet: "국내", file: "국내" },
     "us-tr": { market: "us", basis: "tr", label: "미국 (분배금 반영)", sheet: "미국_분배금반영", file: "미국_분배금반영" },
-    "us-pr": { market: "us", basis: "pr", label: "미국 (단순 수익률)", sheet: "미국_단순수익률", file: "미국_단순수익률" }
+    "us-pr": { market: "us", basis: "pr", label: "미국 (분배금 미반영)", sheet: "미국_분배금미반영", file: "미국_분배금미반영" }
   };
   var DATA = null;
-  var tab = (function () { var h = location.hash.replace("#", ""); if (h === "us") h = "us-tr"; if (h === "kr") h = "kr-tr"; return TABS[h] ? h : "kr-tr"; })();
+  var tab = (function () { var h = location.hash.replace("#", ""); if (h === "us") h = "us-tr"; if (h === "kr") h = "kr-pr"; return TABS[h] ? h : "kr-pr"; })();
   var selCap = { kr: null, us: null };                       // 선택한 시총 하한: "0"(제한 없음) / "10" / "50" ($M)
   var selKey = null;                       // 선택한 비교 시점: 'YYYY-MM-DD' 또는 'intraday'
   var VIEW = null;
