@@ -6,7 +6,8 @@ TW5_KR.py(국내), TW5_US.py(미국)의 대상 규칙을 옮기고, 아래를 �
  - 비교 시점을 최근 20거래일 중에서 고를 수 있도록 날짜별 결과를 미리 계산해 저장
  - 기본 기준은 '정규장 종가' (국내·미국 모두 일봉 종가). 장 마감 전에 실행하면 아직 끝나지 않은 오늘 일봉은
    제외하고, 별도의 '장중(현재가)' 항목으로만 저장
- - 미국은 분배금 반영(수정종가) / 미반영(가격) 두 가지 수익률을 모두 계산
+ - 국내·미국 모두 분배금 반영(재투자) / 미반영(가격) 두 가지 수익률을 계산하고, 기간 중 지급된 분배금(주당)도 함께 저장
+   (미국: 야후 분배 이벤트, 국내: 예탁결제원 SEIBRO 분배금지급현황. 분배락일 = 지급기준일 1영업일 전)
  - 기준일 종가·비교 시점 종가를 함께 저장 (블룸버그 등과 대조용)
 
 [국내] 네이버 금융 / 레버리지·인버스 제외 / 신규상장(1주 전 종가 없음) 제외 / 거래 없는 종목 제외
@@ -22,6 +23,7 @@ TW5_KR.py(국내), TW5_US.py(미국)의 대상 규칙을 옮기고, 아래를 �
 stale(오래된 데이터) 표시를 남깁니다. 실패가 있으면 종료 코드 1로 끝납니다.
 """
 import argparse
+import bisect
 import datetime as dt
 import io
 import json
@@ -30,6 +32,7 @@ import re
 import sys
 import time
 import traceback
+import xml.etree.ElementTree as ET
 from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
@@ -74,6 +77,11 @@ US_FULL_RATIO = 0.85       # 이보다 적게 반영된 날짜는 화면에 '잠
 US_READY = dt.time(16, 15)  # 미국 동부시간 이 시각 이후 실행하면 오늘 일봉을 확정 종가로 본다
 US_MIN_DOWNLOAD_RATIO = 0.5
 US_MIN_RET = 500
+
+SEIBRO_URL = "https://seibro.or.kr/websquare/engine/proworks/callServletService.jsp"
+SEIBRO_REFERER = "https://seibro.or.kr/websquare/control.jsp?w2xPath=/IPORTAL/user/etf/BIP_CNTS06030V.xml&menuNo=179"
+SEIBRO_TASK = "ksd.safe.bip.cnts.etf.process.EtfExerInfoPTask"
+SEIBRO_PAGE = 30            # 화면과 같은 30건 단위로 받는다
 
 # 종목명에 아래 패턴이 있으면 '1배가 아닌 ETF'로 보고 제외
 KR_EXCLUDE_PATTERN = (
@@ -259,28 +267,172 @@ def kr_frames(hist, drop_str=None):
     return close, vol
 
 
-def kr_rows(df, names, caps):
-    out = []
-    for i, (_, r) in enumerate(df.head(TOP_N).iterrows()):
-        c = caps.get(r["티커"])
-        out.append({"rank": i + 1, "ticker": r["티커"], "name": names.get(r["티커"], r["티커"]),
-                    "ret": round(float(r["수익률"]), 2),
-                    "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2),
-                    "cap": (float(c) if c is not None and c == c else None)})
+# ---------------------------------------------------------------------
+# 국내 분배금: 예탁결제원 SEIBRO '분배금지급현황' (로그인 불필요, 지급기준일 기간 조회, 30건 단위)
+#   분배락일 = 지급기준일의 1영업일 전 (결제 T+2). 기준일이 휴장이면 그 이전 마지막 거래일을 기준일로 본다
+# ---------------------------------------------------------------------
+def seibro_post(sess, action, start, end, d_from, d_to):
+    body = (f'<reqParam action="{action}" task="{SEIBRO_TASK}">'
+            '<MENU_NO value="179"/>'
+            '<CMM_BTN_ABBR_NM value="total_search,openall,print,hwp,word,pdf,searchIcon,searchIcon,seach,searchIcon,seach,"/>'
+            '<W2XPATH value="/IPORTAL/user/etf/BIP_CNTS06030V.xml"/>'
+            '<etf_sort_level_cd value="0"/><etf_big_sort_cd value=""/>'
+            f'<START_PAGE value="{start}"/><END_PAGE value="{end}"/>'
+            '<etf_sort_cd value=""/><isin value=""/><mngco_custno value=""/><RGT_RSN_DTAIL_SORT_CD value=""/>'
+            f'<fromRGT_STD_DT value="{d_from}"/><toRGT_STD_DT value="{d_to}"/></reqParam>')
+    last = None
+    for attempt in range(3):
+        try:
+            r = sess.post(SEIBRO_URL, data=body.encode("utf-8"), timeout=30)
+            r.raise_for_status()
+            root = ET.fromstring(r.content.strip())
+            if root.tag == "WARNING":
+                raise RuntimeError("SEIBRO 오류 응답")
+            return root
+        except Exception as e:
+            last = e
+            time.sleep(2 * (attempt + 1))
+    raise RuntimeError(f"SEIBRO 요청 실패 ({type(last).__name__}: {last})")
+
+
+def kr_get_dividends(d_from, d_to):
+    """지급기준일이 [d_from, d_to]인 ETF 분배금 목록 -> [{ISIN, RGT_STD_DT, ESTM_STDPRC, RGT_RSN_DTAIL_NM}, ...]"""
+    sess = requests.Session()
+    sess.headers.update({
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36",
+        "Content-Type": 'application/xml; charset="UTF-8"', "Accept": "application/xml, text/xml, */*",
+        "Accept-Language": "ko-KR,ko;q=0.9", "Origin": "https://seibro.or.kr", "Referer": SEIBRO_REFERER})
+    f, t = d_from.strftime("%Y%m%d"), d_to.strftime("%Y%m%d")
+    root = seibro_post(sess, "exerInfoDtramtPayStatPlistCnt", 1, SEIBRO_PAGE, f, t)
+    node = next(root.iter("LIST_CNT"), None)
+    if node is None:
+        raise RuntimeError("SEIBRO 건수 응답을 해석하지 못했습니다")
+    cnt = int(node.get("value") or 0)
+    rows, start = [], 1
+    while start <= cnt:
+        root = seibro_post(sess, "exerInfoDtramtPayStatPlist", start, start + SEIBRO_PAGE - 1, f, t)
+        for res in root.iter("result"):
+            row = {c.tag: (c.get("value") or "") for c in res}
+            if row.get("ISIN"):
+                rows.append({k: row.get(k, "") for k in ("ISIN", "RGT_STD_DT", "ESTM_STDPRC", "RGT_RSN_DTAIL_NM")})
+        start += SEIBRO_PAGE
+        time.sleep(0.3)
+    if len(rows) < cnt:
+        raise RuntimeError(f"SEIBRO 분배금 {cnt}건 중 {len(rows)}건만 받았습니다")
+    return rows
+
+
+def kr_dividends_cached(d_from, d_to, in_session, today, cache_dir):
+    """장중(10분마다) 실행에서는 오늘 받아 둔 분배금 목록을 재사용한다"""
+    path = os.path.join(cache_dir, "kr_div.json")
+    if in_session:
+        try:
+            with open(path, encoding="utf-8") as f:
+                c = json.load(f)
+            if c.get("tag") == str(today) and c.get("from") == str(d_from):
+                return c["rows"]
+        except Exception:
+            pass
+    rows = kr_get_dividends(d_from, d_to)
+    try:
+        os.makedirs(cache_dir, exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump({"tag": str(today), "from": str(d_from), "rows": rows}, f, ensure_ascii=False)
+    except Exception:
+        pass
+    return rows
+
+
+def kr_ex_dates(rows, cal):
+    """SEIBRO 행 -> {종목코드: {분배락일(date): 주당 금액(원)}}. 이익분배만 사용(청산분배 제외)
+    cal: 거래일 Timestamp 목록(오름차순). 아직 오지 않은 분배락일은 버린다"""
+    out = {}
+    if not cal:
+        return out
+    last = cal[-1]
+    nbd = last + pd.offsets.BDay(1)
+    for r in rows:
+        if r.get("RGT_RSN_DTAIL_NM") != "이익분배":
+            continue
+        try:
+            amt = float(r["ESTM_STDPRC"])
+            R = pd.Timestamp(r["RGT_STD_DT"])
+            isin = r["ISIN"]
+        except Exception:
+            continue
+        if amt <= 0 or len(isin) != 12:
+            continue
+        if R > last:
+            if R > nbd:
+                continue
+            ex = last
+        else:
+            i = bisect.bisect_right(cal, R) - 1
+            if i < 1:
+                continue
+            ex = cal[i - 1]
+        d = out.setdefault(isin[3:9], {})
+        d[ex.date()] = d.get(ex.date(), 0.0) + amt
     return out
 
 
-def kr_entry(res, names, caps):
-    """caps: {티커: 시총(억원)}. 시총 정보를 하나도 못 받았으면 하한 선택지는 만들지 않는다"""
-    df, bdate, n_new = res
+def kr_adjust(close, divs):
+    """분배락일에 분배금만큼 떨어진 가격을 재투자한 것으로 보고 과거 종가를 조정 (야후 수정종가와 같은 방식)"""
+    adj = close.copy()
+    last = close.index[-1].date()
+    for code, dd in divs.items():
+        if code not in adj.columns:
+            continue
+        s = close[code]
+        for ex, amt in dd.items():
+            if ex > last:
+                continue
+            exts = pd.Timestamp(ex)
+            prev = s[s.index < exts].dropna()
+            if prev.empty or prev.iloc[-1] <= amt:
+                continue
+            m = adj.index < exts
+            adj.loc[m, code] = adj.loc[m, code] * (1 - amt / prev.iloc[-1])
+    return adj
+
+
+def kr_rows(df, names, caps, divs=None, bdate=None, D=None):
+    out = []
+    for i, (_, r) in enumerate(df.head(TOP_N).iterrows()):
+        c = caps.get(r["티커"])
+        row = {"rank": i + 1, "ticker": r["티커"], "name": names.get(r["티커"], r["티커"]),
+               "ret": round(float(r["수익률"]), 2),
+               "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2),
+               "cap": (float(c) if c is not None and c == c else None)}
+        if divs is not None:
+            row["div"] = round(div_sum(divs.get(r["티커"]), bdate, D), 2)
+        out.append(row)
+    return out
+
+
+def kr_entry(res_pr, res_tr, names, caps, divs, D):
+    """caps: {티커: 시총(억원)}. 시총 정보를 하나도 못 받았으면 하한 선택지는 만들지 않는다.
+    res_pr: 가격 수익률(분배금 미반영) / res_tr: 분배금 반영 수익률 (분배금 데이터를 못 받았으면 None)"""
+    df, bdate, n_new = res_pr
     has_cap = any(v == v for v in caps.values())
+
+    def keep(frame, fv):
+        if fv == 0:
+            return frame
+        return frame[frame["티커"].map(lambda t: (caps.get(t) if caps.get(t) == caps.get(t) else None) is not None
+                                       and caps.get(t) >= fv)]
+
     floors = {}
     for fk, fv in (KR_CAP_FLOORS if has_cap else {"0": 0}).items():
-        sub = df if fv == 0 else df[df["티커"].map(lambda t: (caps.get(t) if caps.get(t) == caps.get(t) else None) is not None
-                                                  and caps.get(t) >= fv)]
-        floors[fk] = {"n_final": int(len(sub)),
-                      "top": kr_rows(sub.sort_values("수익률", ascending=False), names, caps),
-                      "worst": kr_rows(sub.sort_values("수익률", ascending=True), names, caps)}
+        sub = keep(df, fv)
+        ent = {"n_final": int(len(sub)),
+               "pr": {"top": kr_rows(sub.sort_values("수익률", ascending=False), names, caps),
+                      "worst": kr_rows(sub.sort_values("수익률", ascending=True), names, caps)}}
+        if res_tr is not None:
+            st = keep(res_tr[0], fv)
+            ent["tr"] = {"top": kr_rows(st.sort_values("수익률", ascending=False), names, caps, divs, bdate, D),
+                         "worst": kr_rows(st.sort_values("수익률", ascending=True), names, caps, divs, bdate, D)}
+        floors[fk] = ent
     return {"base_date": str(bdate), "n_new": n_new, "n_final": int(len(df)), "floors": floors}
 
 
@@ -320,6 +472,20 @@ def build_kr(old, args):
     if len(tdates) < 5:
         raise RuntimeError("거래일 데이터가 부족합니다")
 
+    # 분배금(예탁결제원 SEIBRO). 못 받아도 가격 수익률(분배금 미반영)은 정상 제공하고, 분배금 반영 탭만 안내 문구를 보여준다
+    ts_today = pd.Timestamp(today)
+    cal = list(tdates) + ([ts_today] if (in_session and has_today_bar and ts_today > tdates[-1]) else [])
+    divs, div_error = None, None
+    try:
+        d_from = (tdates[-min(NUM_DATES, len(tdates))] - pd.Timedelta(days=15)).date()
+        rows = kr_dividends_cached(d_from, today + dt.timedelta(days=8), in_session, today, args.cache_dir)
+        divs = kr_ex_dates(rows, cal)
+        log(f"[국내] 분배금 {len(rows)}건 확보 (분배락일 반영 종목 {len(divs)}개)")
+    except Exception as e:
+        div_error = f"{type(e).__name__}: {e}"[:200]
+        log(f"[국내] 분배금 수집 실패 -> 분배금 반영 탭 제외: {div_error}")
+    adj = kr_adjust(close, divs) if divs is not None else None
+
     out = {}
     for D in tdates[-NUM_DATES:]:
         res = kr_pair(close, vol, D, tdates)
@@ -328,7 +494,8 @@ def build_kr(old, args):
         if D == tdates[-1] and res[0].shape[0] < KR_MIN_FINAL:
             raise RuntimeError(f"국내 대상 ETF가 {len(res[0])}개뿐입니다 (일봉 수집 실패 가능성)")
         if res[0].shape[0] >= KR_MIN_FINAL:
-            out[str(D.date())] = kr_entry(res, names, caps)
+            res_tr = kr_pair(adj, vol, D, tdates, raw=close) if adj is not None else None
+            out[str(D.date())] = kr_entry(res, res_tr, names, caps, divs, D)
     if not out:
         raise RuntimeError("계산 가능한 비교 시점이 없습니다")
     dates = sorted(out, reverse=True)
@@ -336,7 +503,7 @@ def build_kr(old, args):
 
     intraday = None
     if in_session and has_today_bar:
-        ts = pd.Timestamp(today)
+        ts = ts_today
         cur = rt.set_index("티커")
         c2, v2 = close.copy(), vol.copy()
         c2.loc[ts] = cur["현재가"].reindex(c2.columns)
@@ -344,16 +511,19 @@ def build_kr(old, args):
         c2, v2 = c2.sort_index(), v2.sort_index()
         res = kr_pair(c2, v2, ts, tdates + [ts])
         if res is not None and res[0].shape[0] >= KR_MIN_FINAL:
-            intraday = kr_entry(res, names, caps)
+            res_tr = kr_pair(kr_adjust(c2, divs), v2, ts, tdates + [ts], raw=c2) if divs is not None else None
+            intraday = kr_entry(res, res_tr, names, caps, divs, ts)
             intraday["date"] = str(today)
             intraday["asof"] = now.isoformat(timespec="minutes")
             log(f"[국내] 장중(현재가) 항목 생성: {intraday['asof']}")
 
-    return {"dates": dates, "default": dates[0], "cap_default": KR_DEFAULT_FLOOR, "n_leveraged": n_lev, "by_date": out, "intraday": intraday}
+    return {"dates": dates, "default": dates[0], "cap_default": KR_DEFAULT_FLOOR, "n_leveraged": n_lev, "by_date": out,
+            "intraday": intraday, "div_error": div_error}
 
 
-def kr_pair(close, vol, D, tdates):
-    return returns_on(close, close, D, tdates, tradable=(vol.loc[D].fillna(1) > 0))
+def kr_pair(px, vol, D, tdates, raw=None):
+    """px: 수익률 계산용 가격표(분배금 반영이면 조정종가), raw: 화면에 보여줄 실제 종가표"""
+    return returns_on(px, raw if raw is not None else px, D, tdates, tradable=(vol.loc[D].fillna(1) > 0))
 
 
 # =====================================================================
@@ -414,20 +584,21 @@ def us_get_etf_list():
 
 def us_fetch_chart(sym):
     """
-    야후 일봉 -> (티커, 종가 Series, 수정종가 Series, 응답코드)
+    야후 일봉 -> (티커, 종가 Series, 수정종가 Series, 응답코드, 분배금 Series)
     종가(close): 주식분할만 반영한 실제 종가 / 수정종가(adjclose): 분배금까지 반영
+    분배금: 배당락일(date) -> 주당 금액 (같은 날 여러 건이면 합산)
     """
     url = f"https://query1.finance.yahoo.com/v8/finance/chart/{sym}"
     code = 0
     for attempt in range(3):
         try:
-            r = http_get(url, params={"range": US_RANGE, "interval": "1d"}, timeout=15)
+            r = http_get(url, params={"range": US_RANGE, "interval": "1d", "events": "div"}, timeout=15)
             code = r.status_code
             if code == 429:                                  # 요청 제한: 잠깐 쉬고 재시도
                 time.sleep(3 * (attempt + 1))
                 continue
             if code != 200:
-                return sym, None, None, code
+                return sym, None, None, code, None
             j = r.json()["chart"]["result"][0]
             off = j["meta"].get("gmtoffset", 0)
             idx = [dt.datetime.fromtimestamp(t + off, dt.timezone.utc).date() for t in j["timestamp"]]
@@ -437,11 +608,18 @@ def us_fetch_chart(sym):
             s = pd.Series(closes, index=idx, dtype=float)
             a = pd.Series(adjv, index=idx, dtype=float)
             keep = ~s.index.duplicated(keep="last")
-            return sym, s[keep], a[keep], 200
+            dv = {}
+            for v in ((j.get("events") or {}).get("dividends") or {}).values():
+                try:
+                    d = dt.datetime.fromtimestamp(int(v["date"]) + off, dt.timezone.utc).date()
+                    dv[d] = dv.get(d, 0.0) + float(v["amount"])
+                except Exception:
+                    continue
+            return sym, s[keep], a[keep], 200, pd.Series(dv, dtype=float)
         except Exception:
             code = 0
             time.sleep(1)
-    return sym, None, None, code
+    return sym, None, None, code, None
 
 
 def us_get_caps(tickers):
@@ -487,7 +665,7 @@ def us_get_caps(tickers):
 def us_preflight():
     """본격적으로 받기 전에 가격/시가총액 조회가 되는지 먼저 확인"""
     log("[미국] 야후 파이낸스 접속 확인 중...")
-    sym, s, a, code = us_fetch_chart("SPY")
+    sym, s, a, code, _dv = us_fetch_chart("SPY")
     if s is None or s.dropna().empty:
         raise RuntimeError(f"야후 가격 조회 실패 (응답 코드 {code}. 0=접속 불가, 403=차단, 429=요청 제한)")
     caps = us_get_caps(["SPY"])
@@ -497,16 +675,18 @@ def us_preflight():
 
 
 def us_download(symbols):
-    """일별 종가/수정종가를 받는다 -> (DataFrame, DataFrame) (행=날짜, 열=티커). 연속 실패 시 중단"""
-    cl, ad, n, bad_chunks = {}, {}, len(symbols), 0
+    """일별 종가/수정종가를 받는다 -> (DataFrame, DataFrame, 분배금 dict) (행=날짜, 열=티커). 연속 실패 시 중단"""
+    cl, ad, dvs, n, bad_chunks = {}, {}, {}, len(symbols), 0
     with ThreadPoolExecutor(WORKERS) as ex:
         for i in range(0, n, CHUNK):
             chunk = symbols[i:i + CHUNK]
             t0 = time.time()
             ok = blocked = 0
-            for sym, s, a, code in ex.map(us_fetch_chart, chunk):
+            for sym, s, a, code, dv in ex.map(us_fetch_chart, chunk):
                 if s is not None:
                     cl[sym], ad[sym] = s, a
+                    if dv is not None and len(dv):
+                        dvs[sym] = dv
                     ok += 1
                 elif code in (0, 403, 429):
                     blocked += 1
@@ -517,11 +697,11 @@ def us_download(symbols):
                 break
             time.sleep(0.5)
     if not cl:
-        return pd.DataFrame(), pd.DataFrame()
+        return pd.DataFrame(), pd.DataFrame(), {}
     c, a = pd.DataFrame(cl), pd.DataFrame(ad)
     for d in (c, a):
         d.index = pd.to_datetime(d.index)
-    return c.sort_index(), a.reindex(index=c.sort_index().index, columns=c.columns).sort_index()
+    return c.sort_index(), a.reindex(index=c.sort_index().index, columns=c.columns).sort_index(), dvs
 
 
 def us_pick(df_sorted, n, floor):
@@ -547,14 +727,29 @@ def us_pick(df_sorted, n, floor):
     return picked, unknown
 
 
-def us_rows(picked):
-    return [{"rank": i + 1, "ticker": r["티커"], "name": r["종목명"],
-             "ret": round(float(r["수익률"]), 2),
-             "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2),
-             "cap": (float(r["시총"]) if r["시총"] is not None else None)} for i, r in enumerate(picked)]
+def div_sum(series, bdate, D):
+    """기준일 다음 날부터 비교일까지(배당락일 기준) 지급된 주당 분배금 합계. series: {배당락일(date): 금액}"""
+    if series is None or len(series) == 0:
+        return 0.0
+    b, e = pd.Timestamp(bdate).date(), pd.Timestamp(D).date()
+    return float(sum(v for d, v in series.items() if b < d <= e))
 
 
-def us_entry(closes, adjs, D, tdates, names):
+def us_rows(picked, divs=None, bdate=None, D=None):
+    """divs를 주면(분배금 반영 순위) 각 종목의 기간 중 분배금도 함께 저장"""
+    out = []
+    for i, r in enumerate(picked):
+        row = {"rank": i + 1, "ticker": r["티커"], "name": r["종목명"],
+               "ret": round(float(r["수익률"]), 2),
+               "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2),
+               "cap": (float(r["시총"]) if r["시총"] is not None else None)}
+        if divs is not None:
+            row["div"] = round(div_sum(divs.get(r["티커"]), bdate, D), 4)
+        out.append(row)
+    return out
+
+
+def us_entry(closes, adjs, D, tdates, names, divs):
     floors = {k: {} for k in CAP_FLOORS}
     unk, n_new, n_final, bdate = {k: 0 for k in CAP_FLOORS}, 0, 0, None
     for key, px in (("tr", adjs), ("pr", closes)):
@@ -568,7 +763,8 @@ def us_entry(closes, adjs, D, tdates, names):
         for fk, fv in CAP_FLOORS.items():                    # 한 번 조회한 시총은 재사용되므로 선택지가 늘어도 부담이 작다
             top, u1 = us_pick(up, TOP_N, fv)
             worst, u2 = us_pick(dn, TOP_N, fv)
-            floors[fk][key] = {"top": us_rows(top), "worst": us_rows(worst)}
+            dv = divs if key == "tr" else None
+            floors[fk][key] = {"top": us_rows(top, dv, bdate, D), "worst": us_rows(worst, dv, bdate, D)}
             unk[fk] += u1 + u2
     for fk in floors:
         floors[fk]["n_cap_unknown"] = unk[fk]
@@ -588,7 +784,7 @@ def build_us(old, args):
     log(f"[미국] ETF {n_all}개 중 레버리지/인버스 {n_ex}개 제외 -> {len(etfs)}개")
 
     log("[미국] 가격을 받는 중... (5분 안팎 걸릴 수 있습니다)")
-    closes, adjs = us_download(list(etfs["티커"]))
+    closes, adjs, divs = us_download(list(etfs["티커"]))
     if closes.empty or closes.shape[1] < len(etfs) * US_MIN_DOWNLOAD_RATIO:
         got = 0 if closes.empty else closes.shape[1]
         raise RuntimeError(f"가격을 받은 종목이 부족합니다 ({got}/{len(etfs)}개). 야후 제한 가능성")
@@ -614,7 +810,7 @@ def build_us(old, args):
     out = {}
     log("[미국] 비교 시점별 상위/하위 10 계산 중 (시가총액 하한 3가지 선택지)...")
     for D in tdates[-NUM_DATES:]:
-        e = us_entry(closes, adjs, D, tdates, names)
+        e = us_entry(closes, adjs, D, tdates, names, divs)
         if e is None:
             continue
         if D == tdates[-1] and e["n_final"] < US_MIN_RET:
@@ -631,7 +827,7 @@ def build_us(old, args):
 
     intraday = None
     if partial_ts is not None:
-        e = us_entry(full_c, full_a, partial_ts, tdates + [partial_ts], names)
+        e = us_entry(full_c, full_a, partial_ts, tdates + [partial_ts], names, divs)
         if e is not None:
             e["date"] = str(partial_ts.date())
             e["asof"] = dt.datetime.now(KST).isoformat(timespec="minutes")
