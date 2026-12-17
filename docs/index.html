@@ -187,7 +187,7 @@
       showCap: t.market === "us" || (rows.top || []).concat(rows.worst || []).some(function (r) { return r.cap != null; }) };
   }
 
-  function priceHeads(v) { return ["기준 종가", v.intraday ? "현재가" : "종가"]; }
+  function priceHeads(v) { var u = v.isUS ? " (달러)" : " (원)"; return ["기준 종가" + u, (v.intraday ? "현재가" : "종가") + u]; }
   function divHead(v) { return v.isUS ? "분배금 (달러)" : "분배금 (원)"; }
   function capHead(v) { return v.isUS ? "시가총액 (억달러)" : "시가총액 (억원)"; }
   // 분배금 열: 미반영 탭은 모두 '미반영', 반영 탭은 기준일 다음 날~비교일 사이 배당락일의 주당 분배금 합계 (없으면 '-')
