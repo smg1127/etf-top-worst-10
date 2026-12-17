@@ -221,7 +221,7 @@
       var o = el("option", "", fmtDateWd(d.intraday.date) + " 장중 현재가 · " + hhmm(d.intraday.asof) + " 기준");
       o.value = "intraday"; sel.appendChild(o);
     } else {                                                // 지금은 없어도 어떤 항목인지 보이도록 안내용(선택 불가) 항목
-      var oh = el("option", "", v.isUS ? "장중 현재가 (미국장 장중에 수동 갱신하면 표시)" : "장중 현재가 (국내장 장중에 자동 표시)");
+      var oh = el("option", "", v.isUS ? "장중 현재가 (미국 정규장 개장시 활성화)" : "장중 현재가 (한국 정규장 개장시 활성화)");
       oh.value = ""; oh.disabled = true; sel.appendChild(oh);
     }
     (d.dates || []).forEach(function (k) {
@@ -263,7 +263,7 @@
     }
 
     if (v.e.provisional && v.e.coverage) {
-      $("banner").appendChild(el("div", "banner", "⚠ " + fmtDate(v.key) + " 종가는 야후 반영이 덜 끝난 잠정 값입니다 (" + v.e.coverage.n.toLocaleString() + " / " + v.e.coverage.of.toLocaleString() + "개 종목). 잠시 뒤 다시 갱신하세요."));
+      $("banner").appendChild(el("div", "banner", "⚠ " + fmtDate(v.key) + " 종가는 Yahoo Finance 반영이 덜 끝난 잠정 값입니다 (" + v.e.coverage.of.toLocaleString() + "개 종목 중 " + (v.e.coverage.of - v.e.coverage.n).toLocaleString() + "개 종목 미반영). 잠시 뒤 다시 갱신하세요."));
     }
 
     // 요약줄: 비교 시점(선택) / 1주 전 기준일 / 대상 수
@@ -293,7 +293,7 @@
           (v.capKey === "0" ? " '제한 없음'에서는 시총을 확인하지 못한 종목도 시총 칸을 '-'로 두고 포함합니다." : ""));
       }
       if (v.e.provisional && v.e.coverage) {
-        N.push("⚠ 이 날짜는 야후 데이터 반영이 덜 끝난 잠정 값입니다. 전체 " + v.e.coverage.of.toLocaleString() + "개 중 " + v.e.coverage.n.toLocaleString() + "개 종목만 종가가 들어와 있어 순위가 달라질 수 있습니다. 잠시 뒤 데이터를 다시 갱신하면 채워집니다.");
+        N.push("⚠ 이 날짜는 Yahoo Finance 반영이 덜 끝난 잠정 값입니다. " + v.e.coverage.of.toLocaleString() + "개 종목 중 " + (v.e.coverage.of - v.e.coverage.n).toLocaleString() + "개 종목은 종가가 아직 없어 순위가 달라질 수 있습니다. 잠시 뒤 데이터를 다시 갱신하면 채워집니다.");
       }
     } else {
       N.push("분배금을 반영하지 않은 가격 수익률입니다.");
