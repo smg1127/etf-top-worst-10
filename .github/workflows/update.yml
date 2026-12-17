@@ -6,8 +6,11 @@ on:
     - cron: "*/10 0-6 * * 1-5"
     # 국내 마감 확인: 평일 한국시간 16:20 = UTC 07:20
     - cron: "20 7 * * 1-5"
-    # 미국 마감 후: 한국시간 화~토 07:30 (서머타임 여부와 무관) = UTC 월~금 22:30
-    - cron: "30 22 * * 1-5"
+    # 미국 마감 후: 한국시간 화~토 07:47 (서머타임 여부와 무관) = UTC 월~금 22:47
+    # (정각/30분은 GitHub 스케줄이 몰려 많이 밀리므로 일부러 어긋난 분을 씀)
+    - cron: "47 22 * * 1-5"
+    # 예비: 위 실행이 빠졌을 때를 대비한 한 번 더 (한국시간 08:17). 이미 최신이면 변경 없이 끝남
+    - cron: "17 23 * * 1-5"
   workflow_dispatch:
     inputs:
       market:
@@ -28,8 +31,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
-      # 스케줄: 22:30(UTC)은 미국, 나머지는 국내 / 수동 실행: 선택한 시장
-      MARKET: ${{ github.event_name == 'schedule' && (github.event.schedule == '30 22 * * 1-5' && 'us' || 'kr') || github.event.inputs.market || 'all' }}
+      # 스케줄: 22:47·23:17(UTC)은 미국, 나머지는 국내 / 수동 실행: 선택한 시장
+      MARKET: ${{ github.event_name == 'schedule' && ((github.event.schedule == '47 22 * * 1-5' || github.event.schedule == '17 23 * * 1-5') && 'us' || 'kr') || github.event.inputs.market || 'all' }}
     steps:
       - uses: actions/checkout@v4
 
