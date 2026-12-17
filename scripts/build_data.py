@@ -61,12 +61,16 @@ KR_MIN_FINAL = 100          # 대상 ETF가 이보다 적으면 수집 실패로
 KR_REF_CODE = "069500"      # 거래일 판단용 (KODEX 200)
 
 # ---- 미국 설정 (TW5_US.py와 동일) ----
+KR_CAP_FLOORS = {"0": 0, "100": 100, "500": 500, "1000": 1000}   # 국내 시총 하한(억원)
+KR_DEFAULT_FLOOR = "0"                                              # 기본은 기존 규칙(제한 없음)
 CAP_FLOORS = {"0": 0, "10": 10_000_000, "50": 50_000_000}   # 시총 하한 선택지(달러). "0" = 제한 없음
 DEFAULT_FLOOR = "50"                                          # 화면 기본값 = 원래 스크립트 규칙(5천만달러)
 MAX_CHECK = 300             # 시총 확인을 위해 위(아래)에서부터 최대 몇 개까지 볼지
 CHUNK = 200                 # 진행 상황 표시 단위(종목 수)
 WORKERS = 8                 # 동시 요청 수 (너무 키우면 야후가 제한할 수 있음)
 US_RANGE = "3mo"
+US_TAIL_RATIO = 0.10       # 최신 날짜는 전체의 10%만 있어도 날짜로 인정(잠정 표시)
+US_FULL_RATIO = 0.85       # 이보다 적게 반영된 날짜는 화면에 '잠정'이라고 알린다
 US_READY = dt.time(16, 15)  # 미국 동부시간 이 시각 이후 실행하면 오늘 일봉을 확정 종가로 본다
 US_MIN_DOWNLOAD_RATIO = 0.5
 US_MIN_RET = 500
@@ -104,11 +108,23 @@ def http_get(url, **kw):
 # =====================================================================
 # 공통: 날짜별 수익률 계산
 # =====================================================================
-def trading_dates(df):
-    """대부분의 종목에 일봉이 있는 날짜만 거래일로 본다 (일부 종목의 이상한 날짜 때문에 흔들리지 않게)"""
+def trading_dates(df, tail_ratio=None):
+    """
+    대부분의 종목에 일봉이 있는 날짜만 거래일로 본다 (일부 종목의 이상한 날짜 때문에 흔들리지 않게).
+    tail_ratio를 주면 '가장 최근 구간'에 한해 그 비율 이상만 있어도 날짜로 인정한다 (데이터 제공처가 최신일을 덜 채웠을 때 날짜가 통째로 사라지지 않도록)
+    """
     cnt = df.notna().sum(axis=1)
     ncols = int(df.notna().any().sum())
-    return [d for d in df.index if cnt[d] >= ncols * 0.5]
+    days = [d for d in df.index if cnt[d] >= ncols * 0.5]
+    if tail_ratio and days:
+        days += [d for d in df.index if d > days[-1] and cnt[d] >= ncols * tail_ratio]
+    return days
+
+
+def coverage(df):
+    """날짜별 (일봉이 있는 종목 수, 전체 종목 수)"""
+    cnt = df.notna().sum(axis=1)
+    return {d: (int(cnt[d]), int(df.notna().any().sum())) for d in df.index}
 
 
 def returns_on(px, raw, D, tdates, tradable=None):
@@ -166,11 +182,13 @@ def kr_get_realtime():
         log("※ 거래대금 항목을 찾지 못해 거래 여부 필터를 건너뜁니다. 받은 항목:", list(df.columns))
         amount = pd.Series(1, index=df.index)
 
+    cap = pd.to_numeric(df["marketSum"], errors="coerce") if "marketSum" in df.columns else pd.Series(float("nan"), index=df.index)
     return pd.DataFrame({
         "티커": df["itemcode"],
         "종목명": df["itemname"],
         "현재가": pd.to_numeric(df["nowVal"], errors="coerce"),
         "거래대금": amount,
+        "시총": cap,                                          # 억원 (네이버 marketSum)
     })
 
 
@@ -240,22 +258,29 @@ def kr_frames(hist, drop_str=None):
     return close, vol
 
 
-def kr_rows(df, names):
+def kr_rows(df, names, caps):
     out = []
     for i, (_, r) in enumerate(df.head(TOP_N).iterrows()):
+        c = caps.get(r["티커"])
         out.append({"rank": i + 1, "ticker": r["티커"], "name": names.get(r["티커"], r["티커"]),
                     "ret": round(float(r["수익률"]), 2),
-                    "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2)})
+                    "base": round(float(r["기준종가"]), 2), "last": round(float(r["종가"]), 2),
+                    "cap": (float(c) if c is not None and c == c else None)})
     return out
 
 
-def kr_entry(res, names):
+def kr_entry(res, names, caps):
+    """caps: {티커: 시총(억원)}. 시총 정보를 하나도 못 받았으면 하한 선택지는 만들지 않는다"""
     df, bdate, n_new = res
-    return {
-        "base_date": str(bdate), "n_new": n_new, "n_final": int(len(df)),
-        "top": kr_rows(df.sort_values("수익률", ascending=False), names),
-        "worst": kr_rows(df.sort_values("수익률", ascending=True), names),
-    }
+    has_cap = any(v == v for v in caps.values())
+    floors = {}
+    for fk, fv in (KR_CAP_FLOORS if has_cap else {"0": 0}).items():
+        sub = df if fv == 0 else df[df["티커"].map(lambda t: (caps.get(t) if caps.get(t) == caps.get(t) else None) is not None
+                                                  and caps.get(t) >= fv)]
+        floors[fk] = {"n_final": int(len(sub)),
+                      "top": kr_rows(sub.sort_values("수익률", ascending=False), names, caps),
+                      "worst": kr_rows(sub.sort_values("수익률", ascending=True), names, caps)}
+    return {"base_date": str(bdate), "n_new": n_new, "n_final": int(len(df)), "floors": floors}
 
 
 def build_kr(old, args):
@@ -271,6 +296,7 @@ def build_kr(old, args):
     n_lev = int(excl.sum())
     rt = rt[~excl].reset_index(drop=True)
     names = dict(zip(rt["티커"], rt["종목명"]))
+    caps = dict(zip(rt["티커"], rt["시총"])) if "시총" in rt.columns else {}
 
     ref_rows = kr_get_daily(KR_REF_CODE)
     if not ref_rows:
@@ -301,7 +327,7 @@ def build_kr(old, args):
         if D == tdates[-1] and res[0].shape[0] < KR_MIN_FINAL:
             raise RuntimeError(f"국내 대상 ETF가 {len(res[0])}개뿐입니다 (일봉 수집 실패 가능성)")
         if res[0].shape[0] >= KR_MIN_FINAL:
-            out[str(D.date())] = kr_entry(res, names)
+            out[str(D.date())] = kr_entry(res, names, caps)
     if not out:
         raise RuntimeError("계산 가능한 비교 시점이 없습니다")
     dates = sorted(out, reverse=True)
@@ -317,12 +343,12 @@ def build_kr(old, args):
         c2, v2 = c2.sort_index(), v2.sort_index()
         res = kr_pair(c2, v2, ts, tdates + [ts])
         if res is not None and res[0].shape[0] >= KR_MIN_FINAL:
-            intraday = kr_entry(res, names)
+            intraday = kr_entry(res, names, caps)
             intraday["date"] = str(today)
             intraday["asof"] = now.isoformat(timespec="minutes")
             log(f"[국내] 장중(현재가) 항목 생성: {intraday['asof']}")
 
-    return {"dates": dates, "default": dates[0], "n_leveraged": n_lev, "by_date": out, "intraday": intraday}
+    return {"dates": dates, "default": dates[0], "cap_default": KR_DEFAULT_FLOOR, "n_leveraged": n_lev, "by_date": out, "intraday": intraday}
 
 
 def kr_pair(close, vol, D, tdates):
@@ -576,9 +602,13 @@ def build_us(old, args):
         closes, adjs = closes.iloc[:-1], adjs.iloc[:-1]
         log(f"[미국] 장중 실행: {partial_ts.date()} 일봉은 확정 종가가 아니라서 '장중' 항목으로만 사용합니다")
 
-    tdates = trading_dates(closes)
+    tdates = trading_dates(closes, tail_ratio=US_TAIL_RATIO)
     if len(tdates) < 5:
         raise RuntimeError("거래일 데이터가 부족합니다")
+    cov = coverage(closes)
+    debug = {"now_et": now_et.isoformat(timespec="minutes") if now_et is not None else None,
+             "cover": [[str(d.date()), cov[d][0], cov[d][1]] for d in closes.index[-4:]]}
+    log("[미국] 최근 일봉 확보 현황: " + ", ".join(f"{d.date()} {cov[d][0]}/{cov[d][1]}" for d in closes.index[-4:]))
 
     out = {}
     log("[미국] 비교 시점별 상위/하위 10 계산 중 (시가총액 하한 3가지 선택지)...")
@@ -588,6 +618,10 @@ def build_us(old, args):
             continue
         if D == tdates[-1] and e["n_final"] < US_MIN_RET:
             raise RuntimeError(f"수익률을 계산할 수 있는 종목이 부족합니다 ({e['n_final']}개)")
+        n_bar, n_all_t = cov[D]
+        e["coverage"] = {"n": n_bar, "of": n_all_t}
+        if n_bar < n_all_t * US_FULL_RATIO:
+            e["provisional"] = True                       # 야후 반영이 덜 끝난 날짜: 화면에 '잠정'으로 표시
         out[str(D.date())] = e
     if not out:
         raise RuntimeError("계산 가능한 비교 시점이 없습니다")
@@ -603,7 +637,7 @@ def build_us(old, args):
             intraday = e
 
     return {"dates": dates, "default": dates[0], "cap_default": DEFAULT_FLOOR, "n_listed": int(n_all), "n_leveraged": int(n_ex),
-            "by_date": out, "intraday": intraday}
+            "by_date": out, "intraday": intraday, "debug": debug}
 
 
 # =====================================================================
