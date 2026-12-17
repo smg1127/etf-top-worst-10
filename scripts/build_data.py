@@ -282,6 +282,7 @@ def seibro_post(sess, action, start, end, d_from, d_to):
             f'<fromRGT_STD_DT value="{d_from}"/><toRGT_STD_DT value="{d_to}"/></reqParam>')
     last = None
     for attempt in range(3):
+        r = None
         try:
             r = sess.post(SEIBRO_URL, data=body.encode("utf-8"), timeout=30)
             r.raise_for_status()
@@ -291,8 +292,12 @@ def seibro_post(sess, action, start, end, d_from, d_to):
             return root
         except Exception as e:
             last = e
+            if r is not None:                                # 원인 파악용: 응답 상태와 앞부분을 남긴다
+                snip = re.sub(r"\s+", " ", r.text[:300]).strip()[:160]
+                last = f"{type(e).__name__}: {e} | HTTP {r.status_code} {r.headers.get('Content-Type', '')} | 응답 앞부분: {snip}"
+                log(f"[국내] SEIBRO 응답 이상 ({attempt + 1}/3): {last}")
             time.sleep(2 * (attempt + 1))
-    raise RuntimeError(f"SEIBRO 요청 실패 ({type(last).__name__}: {last})")
+    raise RuntimeError(f"SEIBRO 요청 실패 ({last})")
 
 
 def kr_get_dividends(d_from, d_to):
@@ -303,6 +308,10 @@ def kr_get_dividends(d_from, d_to):
         "Content-Type": 'application/xml; charset="UTF-8"', "Accept": "application/xml, text/xml, */*",
         "Accept-Language": "ko-KR,ko;q=0.9", "Origin": "https://seibro.or.kr", "Referer": SEIBRO_REFERER})
     f, t = d_from.strftime("%Y%m%d"), d_to.strftime("%Y%m%d")
+    try:                                                     # 화면을 한 번 열어 세션 쿠키를 받아 둔다 (브라우저와 같은 순서)
+        sess.get(SEIBRO_REFERER, headers={"Content-Type": "text/html"}, timeout=30)
+    except Exception:
+        pass
     root = seibro_post(sess, "exerInfoDtramtPayStatPlistCnt", 1, SEIBRO_PAGE, f, t)
     node = next(root.iter("LIST_CNT"), None)
     if node is None:
@@ -482,7 +491,7 @@ def build_kr(old, args):
         divs = kr_ex_dates(rows, cal)
         log(f"[국내] 분배금 {len(rows)}건 확보 (분배락일 반영 종목 {len(divs)}개)")
     except Exception as e:
-        div_error = f"{type(e).__name__}: {e}"[:200]
+        div_error = f"{type(e).__name__}: {e}"[:420]
         log(f"[국내] 분배금 수집 실패 -> 분배금 반영 탭 제외: {div_error}")
     adj = kr_adjust(close, divs) if divs is not None else None
 
