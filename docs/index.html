@@ -179,8 +179,8 @@
     var m = iso.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/);
     return m ? m[1] + "." + m[2] + "." + m[3] + " " + m[4] + ":" + m[5] + " (KST)" : iso;
   }
-  // 국내 장중 항목이 정규장 마감(15:30) 이후 시각에 만들어졌으면 값은 사실상 종가이므로 '장중 현재가' 대신 '종가 (잠정)'으로 표시
-  function isPostClose(e, isUS) { return !isUS && !!e && /T(?:15:(?:[3-5]\d)|1[6-9]|2\d)/.test(e.asof || ""); }
+  // 국내 장중 항목이 정규장 마감 직후(15:31 이후) 시각에 만들어졌으면 값은 사실상 종가이므로 '장중 현재가' 대신 그냥 '종가'로 표시
+  function isPostClose(e, isUS) { return !isUS && !!e && /T(?:15:(?:3[1-9]|[45]\d)|1[6-9]|2\d)/.test(e.asof || ""); }
   function hhmm(iso) { var m = (iso || "").match(/T(\d{2}:\d{2})/); return m ? m[1] : ""; }
 
   // 현재 탭·선택 날짜에 해당하는 보여줄 데이터 계산
@@ -272,7 +272,7 @@
     var d = v.d, sel = el("select");
     sel.setAttribute("aria-label", "비교 시점 선택");
     if (d.intraday) {
-      var o = el("option", "", fmtDateWd(d.intraday.date) + (isPostClose(d.intraday, v.isUS) ? " 종가 (잠정) · " : " 장중 현재가 · ") + hhmm(d.intraday.asof) + " 기준");
+      var o = el("option", "", fmtDateWd(d.intraday.date) + (isPostClose(d.intraday, v.isUS) ? " 종가" : " 장중 현재가 · " + hhmm(d.intraday.asof) + " 기준"));
       o.value = "intraday"; sel.appendChild(o);
     } else {                                                // 지금은 없어도 어떤 항목인지 보이도록 안내용(선택 불가) 항목
       var oh = el("option", "", v.isUS ? "장중 현재가 (미국 정규장 개장시 활성화)" : "장중 현재가 (한국 정규장 개장시 활성화)");
@@ -332,7 +332,7 @@
 
     // 요약줄: 비교 시점(선택) / 1주 전 기준일 / 대상 수
     var m1 = el("span"); m1.appendChild(document.createTextNode("비교 시점")); m1.appendChild(buildSelect(v));
-    if (v.intraday) { m1.appendChild(document.createTextNode(" ")); m1.appendChild(el("span", "badge", v.pc ? "종가 잠정" : "장중")); }
+    if (v.intraday && !v.pc) { m1.appendChild(document.createTextNode(" ")); m1.appendChild(el("span", "badge", "장중")); }
     meta.appendChild(m1);
     if (v.capKeys.length > 1) {
       var m2 = el("span"); m2.appendChild(document.createTextNode("시가총액 하한")); m2.appendChild(buildCapSelect(v)); meta.appendChild(m2);
@@ -371,7 +371,7 @@
   function blocks() {
     var v = VIEW; if (!v || !v.e || v.missing) return null;
     var ph = priceHeads(v), head = ["순위", "티커", "종목명"].concat(v.showUnder ? ["기초자산"] : []).concat([ph[0], ph[1]]).concat(v.t.basis === "tr" ? [divHead(v)] : []).concat(["수익률(%)"]).concat(v.showCap ? [capHead(v)] : []);
-    var cmp = (v.intraday ? fmtDate(v.e.date || v.d.intraday.date) + (v.pc ? " 종가(잠정)" : " 장중 현재가") : fmtDate(v.key) + " 종가");
+    var cmp = (v.intraday ? fmtDate(v.e.date || v.d.intraday.date) + (v.pc ? " 종가" : " 장중 현재가") : fmtDate(v.key) + " 종가");
     var desc = fmtDate(v.e.base_date) + " 종가 → " + cmp + (v.t.basis === "tr" ? ", 분배금 반영" : ", 분배금 미반영") + (v.capKeys.length > 1 ? ", 시가총액 " + capLabel(v.capKey, v.isUS) : "");
     return [["상위", v.top], ["하위", v.worst]].map(function (b) {
       return { title: "1주 수익률 " + b[0] + " 10 (" + desc + ")", head: head, rows: (b[1] || []) };
@@ -422,7 +422,7 @@
       aoa.push([]);
     });
     var ymd = (v.intraday ? (v.e.date || v.d.intraday.date) : v.key).replace(/-/g, "").slice(2);
-    var base = "ETF_1주수익률_" + v.t.file + "_" + ymd + (v.intraday ? (v.pc ? "_잠정" : "_장중") : "") + (v.capKeys.length > 1 ? "_시가총액" + (v.capKey === "0" ? "무제한" : v.capKey + (v.isUS ? "M" : "억")) : "");
+    var base = "ETF_1주수익률_" + v.t.file + "_" + ymd + (v.intraday && !v.pc ? "_장중" : "") + (v.capKeys.length > 1 ? "_시가총액" + (v.capKey === "0" ? "무제한" : v.capKey + (v.isUS ? "M" : "억")) : "");
     if (window.XLSX) {
       var ws = XLSX.utils.aoa_to_sheet(aoa);
       var hasDiv = v.t.basis === "tr", off = v.showUnder ? 1 : 0, L = function (i) { return String.fromCharCode(65 + i); };
