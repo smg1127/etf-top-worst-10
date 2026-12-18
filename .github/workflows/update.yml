@@ -9,10 +9,15 @@ on:
     - cron: "30,35,40,45,50,55 6 * * 1-5"
     # 국내 예비: 평일 한국시간 16:03 = UTC 07:03 (정각은 GitHub 스케줄이 몰려 일부러 3분 뒤). 이미 최신이면 변경 없이 끝남
     - cron: "3 7 * * 1-5"
-    # 미국 마감 후: 한국시간 화~토 07:47 (서머타임 여부와 무관) = UTC 월~금 22:47
-    # (정각/30분은 GitHub 스케줄이 몰려 많이 밀리므로 일부러 어긋난 분을 씀)
-    - cron: "47 22 * * 1-5"
-    # 예비: 위 실행이 빠졌을 때를 대비한 한 번 더 (한국시간 08:17). 이미 최신이면 변경 없이 끝남
+    # 미국 장중: 정규장 시간대에 1시간마다. UTC 13:23~20:23에 걸어 두고, 실행 첫머리에서 뉴욕 시각 09:45~15:59일 때만 계속 진행
+    # (서머타임이든 아니든 같은 크론으로 처리. 휴장일은 계산 단계에서 건너뜀)
+    - cron: "23 13-20 * * 1-5"
+    # 미국 마감 확정: 한국시간 화~토 06:13, 06:33, 06:53 (가장 늦은 마감인 겨울 06:00 기준 +13/+33/+53분) = UTC 월~금 21:13, 21:33, 21:53
+    - cron: "13,33,53 21 * * 1-5"
+    # 미국 잠정 보정: 2시간마다 (한국시간 홀수 시 :47 = UTC 짝수 시 :47). 주말 포함 매일 걸어 두고, 실행 첫머리에서 필요한지 가볍게 확인
+    # 새 종가가 없거나 이미 완전하면 확인만 하고 끝남(커밋 없음). 최신 종가가 '잠정'이면 마감 후 24시간까지만 다시 계산
+    - cron: "47 */2 * * *"
+    # 예비: 한국시간 화~토 08:17 (UTC 월~금 23:17)
     - cron: "17 23 * * 1-5"
   workflow_dispatch:
     inputs:
@@ -33,35 +38,62 @@ jobs:
   update:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      # 스케줄: 22:47·23:17(UTC)은 미국, 나머지는 국내 / 수동 실행: 선택한 시장
-      MARKET: ${{ github.event_name == 'schedule' && ((github.event.schedule == '47 22 * * 1-5' || github.event.schedule == '17 23 * * 1-5') && 'us' || 'kr') || github.event.inputs.market || 'all' }}
     steps:
+      # 어떤 시장을 어떤 방식으로 돌릴지 정한다 (아래 단계는 모두 RUN_IT=true일 때만 실행)
+      - name: Plan
+        env:
+          EVENT: ${{ github.event_name }}
+          SCHED: ${{ github.event.schedule }}
+          INPUT: ${{ github.event.inputs.market }}
+        run: |
+          market=all; gate=none; run=true
+          if [ "$EVENT" = "schedule" ]; then
+            case "$SCHED" in
+              "23 13-20 * * 1-5") market=us; gate=session ;;
+              "13,33,53 21 * * 1-5"|"47 */2 * * *"|"17 23 * * 1-5") market=us; gate=close ;;
+              *) market=kr ;;
+            esac
+          else
+            market="${INPUT:-all}"
+          fi
+          if [ "$gate" = "session" ]; then
+            t=$(TZ=America/New_York date +%H%M)
+            if [ "$t" -lt 0945 ] || [ "$t" -ge 1600 ]; then run=false; fi
+            echo "뉴욕 시각 $t -> run=$run"
+          fi
+          { echo "MARKET=$market"; echo "GATE=$gate"; echo "RUN_IT=$run"; } >> "$GITHUB_ENV"
+
       - uses: actions/checkout@v4
+        if: env.RUN_IT == 'true'
 
       - uses: actions/setup-python@v5
+        if: env.RUN_IT == 'true'
         with:
           python-version: "3.12"
           cache: pip
 
       - run: pip install -r requirements.txt
+        if: env.RUN_IT == 'true'
 
       - name: Set KST date
         id: kst
+        if: env.RUN_IT == 'true'
         run: echo "d=$(TZ=Asia/Seoul date +%F)" >> "$GITHUB_OUTPUT"
 
       # 국내 일봉 캐시: 같은 날 장중 실행(10분마다)이 900여 개 종목을 매번 다시 받지 않도록
       - uses: actions/cache@v4
+        if: env.RUN_IT == 'true'
         with:
           path: cache
           key: kr-daily-${{ steps.kst.outputs.d }}
 
       - name: Build data.json
-        run: python scripts/build_data.py --market "$MARKET"
+        if: env.RUN_IT == 'true'
+        run: python scripts/build_data.py --market "$MARKET" --us-gate "$GATE"
 
       # 일부 시장이 실패해도(위 단계가 실패해도) 성공한 쪽 결과와 stale 표시는 저장한다
       - name: Commit data.json
-        if: always()
+        if: always() && env.RUN_IT == 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
