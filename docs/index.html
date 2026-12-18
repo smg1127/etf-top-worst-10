@@ -61,7 +61,8 @@
   th { color: var(--muted); font-weight: 500; font-size: 12px; }
   td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
   th, th.num, th.rank { text-align: center; }
-  td.und { color: var(--muted); font-size: 12px; max-width: 190px; min-width: 120px; line-height: 1.35; }
+  td.und { color: var(--muted); }
+  table.withund td.nm { width: 50%; }
   label.tog { cursor: pointer; user-select: none; }
   label.tog input { vertical-align: -2px; margin-right: 2px; }
   td.rank { color: var(--muted); width: 28px; }
@@ -223,11 +224,11 @@
   function makeTable(rows, v) {
     var max = 0;
     rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
-    var t = el("table"), head = el("tr"), ph = priceHeads(v);
-    [["#", "rank"], ["티커", ""], ["종목명", ""]].concat(v.showUnder ? [["기초자산", ""]] : []).concat([[ph[0], "num"], [ph[1], "num"]])
+    var t = el("table"), head = el("tr"), ph = priceHeads(v); if (v.showUnder) t.className = "withund";
+    [["#", "rank"], ["티커", ""], ["종목명", ""]].concat(v.showUnder ? [["기초자산", ""]] : [].concat([[ph[0], "num"], [ph[1], "num"]])
       .concat(v.t.basis === "tr" ? [[divHead(v), "num"]] : [])
       .concat([["수익률", "num"]])
-      .concat(v.showCap ? [[capHead(v), "num"]] : [])
+      .concat(v.showCap ? [[capHead(v), "num"]] : []))
       .forEach(function (h) {
         var th = el("th", h[1]), m = h[0].match(/^(.+?) (\(.+\))$/);
         if (m) { th.appendChild(document.createTextNode(m[1])); th.appendChild(el("br")); th.appendChild(document.createTextNode(m[2])); }
@@ -241,7 +242,7 @@
       tr.appendChild(el("td", "rank", r.rank));
       tr.appendChild(el("td", "tk", r.ticker));
       var nm = el("td", "nm"); nm.title = r.name; nm.appendChild(el("span", "nmt", r.name)); tr.appendChild(nm);
-      if (v.showUnder) { var ud = (v.d.under || {})[r.ticker]; var un = el("td", "und", ud || "-"); if (ud) un.title = ud; tr.appendChild(un); }
+      if (v.showUnder) { var ud = (v.d.under || {})[r.ticker] || "-"; var un = el("td", "nm und"); un.title = ud; un.appendChild(el("span", "nmt", ud)); tr.appendChild(un); tb.appendChild(tr); return; }
       tr.appendChild(el("td", "num px", fmtPx(r.base, v.isUS)));
       tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
       if (v.t.basis === "tr") tr.appendChild(el("td", "num px", fmtDiv(r, v)));
