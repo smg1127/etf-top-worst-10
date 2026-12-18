@@ -210,17 +210,18 @@
   }
 
   function priceHeads(v) { var u = v.isUS ? " (달러)" : " (원)"; return ["기준 종가" + u, (v.intraday && !v.pc ? "현재가" : "종가") + u]; }
+  function retHead(v) { return v.t.basis === "tr" ? "TR 수익률" : "PR 수익률"; }
   function divHead(v) { return v.isUS ? "분배금 (달러)" : "분배금 (원)"; }
   function capHead(v) { return v.isUS ? "시가총액 (억달러)" : "시가총액 (억원)"; }
-  // 분배금 열: 미반영 탭은 모두 '미반영', 반영 탭은 기준일 다음 날~비교일 사이 배당락일의 주당 분배금 합계 (없으면 '-')
+  // 분배금 열(미국 두 탭 공통): 기준일 다음 날~비교일 사이 배당락일의 주당 분배금 합계 (없으면 '-')
   function fmtDiv(r, v) {
-    if (v.t.basis === "pr") return "미반영";
+    if (r.div === undefined) return "";                      // 아직 분배금이 수집되지 않은 예전 데이터
     if (r.div == null || !(r.div > 0)) return "-";
     return v.isUS ? r.div.toLocaleString("en-US", { minimumFractionDigits: 3, maximumFractionDigits: 3 })
                   : r.div.toLocaleString("ko-KR", { maximumFractionDigits: 2 });
   }
   function divCell(r, v) {
-    if (v.t.basis === "pr") return "미반영";
+    if (r.div === undefined) return "";
     return (r.div == null || !(r.div > 0)) ? "-" : r.div;
   }
 
@@ -229,8 +230,8 @@
     rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
     var t = el("table"), head = el("tr"), ph = priceHeads(v); if (v.showUnder) t.className = "withund";
     [["#", "rank"], ["티커", ""], ["종목명", ""]].concat(v.showUnder ? [["기초자산", ""]] : [].concat([[ph[0], "num"], [ph[1], "num"]])
-      .concat(v.t.basis === "tr" ? [[divHead(v), "num"]] : [])
-      .concat([["수익률", "num"]])
+      .concat(v.isUS ? [[divHead(v), "num"]] : [])
+      .concat([[retHead(v), "num"]])
       .concat(v.showCap ? [[capHead(v), "num"]] : []))
       .forEach(function (h) {
         var th = el("th", h[1]), m = h[0].match(/^(.+?) (\(.+\))$/);
@@ -248,7 +249,7 @@
       if (v.showUnder) { var ud = (v.d.under || {})[r.ticker] || "-"; var un = el("td", "nm und"); un.title = ud; un.appendChild(el("span", "nmt", ud)); tr.appendChild(un); tb.appendChild(tr); return; }
       tr.appendChild(el("td", "num px", fmtPx(r.base, v.isUS)));
       tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
-      if (v.t.basis === "tr") tr.appendChild(el("td", "num px", fmtDiv(r, v)));
+      if (v.isUS) tr.appendChild(el("td", "num px", fmtDiv(r, v)));
       var rt = el("td", "num ret");
       var sp = el("span", r.ret >= 0 ? "pos" : "neg", fmtRet(r.ret));
       var bar = el("i"); bar.style.width = (max ? Math.max(4, Math.abs(r.ret) / max * 100) : 0) + "%";
@@ -356,8 +357,8 @@
 
     var N = [];
     N.push("정규장 종가 기준(기준일 휴장 시 그 이전 마지막 거래일 종가 기준). 비교 시점 변경 시 기준일 자동 변환");
-    N.push(v.t.basis === "tr" ? "수익률은 분배금(배당·분배) 반영된 재투자 수익률(수정 종가 기준)"
-                              : "수익률은 분배금 미반영된 가격 수익률(단순 종가 기준)");
+    N.push(v.t.basis === "tr" ? "TR 수익률은 분배금(배당·분배) 반영된 재투자 수익률(수정 종가 기준)"
+                              : "PR 수익률은 분배금 미반영된 가격 수익률(단순 종가 기준)");
     N.push(v.isUS ? "레버리지·인버스는 종목명 패턴으로 제외(Ultra, 2X·3X, Leverage, Inverse, Bull, Bear, Short, WeeklyPay 등)"
                   : "레버리지·인버스는 종목명 패턴으로 제외(레버리지, 인버스, 곱버스, 2X·○배, Leverage, Inverse, Bull, Bear 등)");
     if (v.showUnder) N.push("기초자산은 Yahoo Finance 펀드 분류(모닝스타 기준)에 자산 종류(주식·채권·원자재 등)를 규칙으로 붙인 영문 표기이며, '-'는 분류 정보 없음");
@@ -372,7 +373,7 @@
   // ---- 표 데이터를 2차원 배열로 (복사·엑셀 공용) ----
   function blocks() {
     var v = VIEW; if (!v || !v.e || v.missing) return null;
-    var ph = priceHeads(v), head = ["순위", "티커", "종목명"].concat(v.showUnder ? ["기초자산"] : []).concat([ph[0], ph[1]]).concat(v.t.basis === "tr" ? [divHead(v)] : []).concat(["수익률(%)"]).concat(v.showCap ? [capHead(v)] : []);
+    var ph = priceHeads(v), head = ["순위", "티커", "종목명"].concat(v.showUnder ? ["기초자산"] : []).concat([ph[0], ph[1]]).concat(v.isUS ? [divHead(v)] : []).concat([retHead(v) + "(%)"]).concat(v.showCap ? [capHead(v)] : []);
     var cmp = (v.intraday ? fmtDate(v.e.date || v.d.intraday.date) + (v.pc ? " 종가" : " 장중 현재가") : fmtDate(v.key) + " 종가");
     var desc = fmtDate(v.e.base_date) + " 종가 → " + cmp + (v.t.basis === "tr" ? ", 분배금 반영" : ", 분배금 미반영") + (v.capKeys.length > 1 ? ", 시가총액 " + capLabel(v.capKey, v.isUS) : "");
     return [["상위", v.top], ["하위", v.worst]].map(function (b) {
@@ -380,7 +381,7 @@
     });
   }
   function rowArr(r, v) {
-    return [r.rank, r.ticker, r.name].concat(v.showUnder ? [(v.d.under || {})[r.ticker] || "-"] : []).concat([r.base, r.last]).concat(v.t.basis === "tr" ? [divCell(r, v)] : []).concat([r.ret]).concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) / 100 : Math.round(r.cap))] : []);
+    return [r.rank, r.ticker, r.name].concat(v.showUnder ? [(v.d.under || {})[r.ticker] || "-"] : []).concat([r.base, r.last]).concat(v.isUS ? [divCell(r, v)] : []).concat([r.ret]).concat(v.showCap ? [r.cap == null ? "" : (v.isUS ? Math.round(r.cap / 1e6) / 100 : Math.round(r.cap))] : []);
   }
 
   function toTSV() {
@@ -390,7 +391,7 @@
       out.push(b.title); out.push(b.head.join("\t"));
       b.rows.forEach(function (r) {
         var a = rowArr(r, v);
-        a[(v.t.basis === "tr" ? 6 : 5) + (v.showUnder ? 1 : 0)] = v.isUS ? fmtRet(r.ret) : r.ret.toFixed(2);
+        a[(v.isUS ? 6 : 5) + (v.showUnder ? 1 : 0)] = v.isUS ? fmtRet(r.ret) : r.ret.toFixed(2);
         out.push(a.join("\t"));
       });
       out.push("");
@@ -427,7 +428,7 @@
     var base = "ETF_1주수익률_" + v.t.file + "_" + ymd + (v.intraday && !v.pc ? "_장중" : "") + (v.capKeys.length > 1 ? "_시가총액" + (v.capKey === "0" ? "무제한" : v.capKey + (v.isUS ? "M" : "억")) : "");
     if (window.XLSX) {
       var ws = XLSX.utils.aoa_to_sheet(aoa);
-      var hasDiv = v.t.basis === "tr", off = v.showUnder ? 1 : 0, L = function (i) { return String.fromCharCode(65 + i); };
+      var hasDiv = v.isUS, off = v.showUnder ? 1 : 0, L = function (i) { return String.fromCharCode(65 + i); };
       var cP1 = L(3 + off), cP2 = L(4 + off), cF = hasDiv ? L(5 + off) : null, cR = L((hasDiv ? 6 : 5) + off), cC = L((hasDiv ? 7 : 6) + off);
       ws["!cols"] = [{ wch: 6 }, { wch: 10 }, { wch: 44 }].concat(v.showUnder ? [{ wch: 28 }] : []).concat([{ wch: 12 }, { wch: 12 }]).concat(hasDiv ? [{ wch: 14 }] : []).concat([{ wch: 10 }]).concat(v.showCap ? [{ wch: 14 }] : []);
       Object.keys(ws).forEach(function (k) {
