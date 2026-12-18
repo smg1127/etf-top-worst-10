@@ -722,6 +722,118 @@ def us_download(symbols):
     return c.sort_index(), a.reindex(index=c.sort_index().index, columns=c.columns).sort_index(), dvs
 
 
+# ---------------------------------------------------------------------
+# 기초자산(추종지수) 짧은 설명: 야후 펀드 설명에서 지수 이름을 뽑아 영어 그대로 25자 이내로 줄인다 (AI 사용 안 함)
+# ---------------------------------------------------------------------
+UNDER_MAXLEN = 25
+_UNDER_ABBR = [
+    (r"\b(?:ICE|Bloomberg|Solactive|Morningstar|CRSP)\s+", ""), (r"\bU\.S\.\s*", "US "),
+    (r"\bTotal Return\b", "TR"), (r"\bNet Total Return\b", "NTR"), (r"\bPrice Return\b", ""),
+    (r"\bInternational\b", "Intl"), (r"\bTreasury\b", "Treas"), (r"\bTechnology\b", "Tech"),
+    (r"\bCommunication\b", "Comm"), (r"\bSemiconductor\b", "Semi"), (r"\bEquipment\b", "Equip"),
+    (r"\bDividend\b", "Div"), (r"\bInvestment\b", "Inv"), (r"\bMarket\b", "Mkt"), (r"\bGlobal\b", "Glbl"),
+    (r"\bCorporate\b", "Corp"), (r"\bMunicipal\b", "Muni"), (r"\bGovernment\b", "Govt"),
+    (r"\bIndustrials?\b", "Indl"), (r"\bFinancials?\b", "Fin"), (r"\bHealth Care\b", "Healthcare"),
+    (r"\bSelect Sector\b", "Sector"), (r"\bIndex\b", "Idx"),
+]
+
+
+def _under_fit(text, active):
+    """text를 UNDER_MAXLEN(공백 포함) 이내로 줄인다. active면 뒤에 ' (Active)'를 붙인 길이까지 고려"""
+    tail = " (Active)" if active else ""
+    limit = UNDER_MAXLEN - len(tail)
+    text = re.sub(r"\s+", " ", text).strip(" ,.;:-")
+    if len(text) > limit:
+        for pat, rp in _UNDER_ABBR:
+            text = re.sub(r"\s+", " ", re.sub(pat, rp, text)).strip(" ,.;:-")
+            if len(text) <= limit:
+                break
+    if len(text) > limit:
+        words, out = text.split(" "), ""
+        for w in words:
+            nxt = (out + " " + w).strip()
+            if len(nxt) > limit - 1:
+                break
+            out = nxt
+        text = (out or text[:limit - 1]).rstrip(" ,.;:-") + "…"
+    return text + tail
+
+
+_RE_INDEX = re.compile(r"((?:[A-Z0-9][\w&.+\-/']*\s+){0,9}?(?:Index|Benchmark)(?:\s+(?:Net\s+)?(?:Total|Price)\s+Return)?)\b")
+_RE_INVEST = re.compile(r"invests?\s+(?:at\s+least\s+\d+%\s+of\s+its\s+(?:net\s+)?assets\s+)?(?:primarily\s+|principally\s+)?in\s+(?:the\s+)?([^,.;()]{4,70})", re.I)
+
+
+def us_under_text(summary, category=None):
+    """야후 펀드 설명(영문)에서 기초자산 이름을 뽑아 줄인다. 못 뽑으면 야후 카테고리를 쓰고, 그것도 없으면 빈 문자열"""
+    summary = re.sub(r"\s+", " ", summary or "").strip()
+    active = bool(re.search(r"\bactively[- ]managed\b|\bactive(?:ly)? (?:ETF|management)\b", summary, re.I))
+    cand = None
+    for m in _RE_INDEX.finditer(summary):                   # 대문자로 시작하는 낱말들 + Index 형태의 첫 번째 이름
+        c = m.group(1).strip()
+        if c.lower() not in ("index", "benchmark") and not re.match(r"^(?:The\s+)?(?:Index|Benchmark)\b", c):
+            cand = re.sub(r"^(?:The|This|Fund|Trust|ETF)\s+", "", c)
+            break
+    if cand:
+        pass
+    elif not active:
+        m = _RE_INVEST.search(summary)
+        if m:
+            cand = m.group(1)
+    if not cand and category:
+        cand = category
+    if not cand:
+        return ""
+    cand = re.sub(r"\(the [\"“].*", "", cand).strip()
+    return _under_fit(cand, active)
+
+
+def us_get_under(tickers, old_under):
+    """{티커: 기초자산 짧은 설명}. 이미 조회한 종목은 그대로 쓰고(old_under), 새 종목만 야후에서 받는다. 실패는 다음 실행 때 다시 시도"""
+    out = dict(old_under or {})
+    need = [t for t in tickers if t not in out]
+    if not need:
+        return out
+    crumb = us_get_crumb()
+    if not crumb:
+        log("[미국] 기초자산: 야후 crumb를 못 받아 이번에는 건너뜁니다")
+        return out
+
+    def one(t):
+        try:
+            r = ys_get(f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{t}",
+                       params={"modules": "summaryProfile,fundProfile,assetProfile", "crumb": crumb})
+            if r.status_code != 200:
+                return t, None
+            res = r.json()["quoteSummary"]["result"][0]
+            summ = (res.get("summaryProfile") or {}).get("longBusinessSummary") or (res.get("assetProfile") or {}).get("longBusinessSummary")
+            cat = (res.get("fundProfile") or {}).get("categoryName")
+            return t, us_under_text(summ, cat)
+        except Exception:
+            return t, None
+
+    got = 0
+    with ThreadPoolExecutor(WORKERS) as ex:
+        for t, v in ex.map(one, need):
+            if v is not None:
+                out[t] = v
+                got += 1
+    log(f"[미국] 기초자산 설명 {got}/{len(need)}개 새로 가져옴")
+    return out
+
+
+def us_collect_tickers(by_date, intraday):
+    s = set()
+    entries = list((by_date or {}).values()) + ([intraday] if intraday else [])
+    for e in entries:
+        for fl in (e.get("floors") or {}).values():
+            for basis in ("pr", "tr"):
+                b = fl.get(basis) if isinstance(fl, dict) else None
+                if b:
+                    for side in ("top", "worst"):
+                        s.update(r["ticker"] for r in b.get(side, []))
+    return s
+
+
 def us_pick(df_sorted, n, floor):
     """순위 위에서부터 시총을 확인하며 floor(달러) 이상인 종목 n개를 고른다. floor=0이면 시총을 못 구한 종목도 포함"""
     picked, unknown, i = [], 0, 0
@@ -851,8 +963,14 @@ def build_us(old, args):
             e["asof"] = dt.datetime.now(KST).isoformat(timespec="minutes")
             intraday = e
 
+    try:                                                    # 기초자산 설명 (실패해도 순위 데이터에는 영향 없음)
+        under = us_get_under(sorted(us_collect_tickers(out, intraday)), (old or {}).get("under"))
+    except Exception as ex:
+        log(f"[미국] 기초자산 설명을 가져오지 못했습니다: {type(ex).__name__}: {ex}")
+        under = (old or {}).get("under") or {}
+
     return {"dates": dates, "default": dates[0], "cap_default": DEFAULT_FLOOR, "n_listed": int(n_all), "n_leveraged": int(n_ex),
-            "by_date": out, "intraday": intraday, "debug": debug}
+            "by_date": out, "intraday": intraday, "under": under, "debug": debug}
 
 
 # =====================================================================
