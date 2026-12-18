@@ -726,7 +726,7 @@ def us_download(symbols):
 # ---------------------------------------------------------------------
 # 기초자산(추종지수) 짧은 설명: 야후 펀드 설명에서 지수 이름을 뽑아 영어 그대로 25자 이내로 줄인다 (AI 사용 안 함)
 # ---------------------------------------------------------------------
-UNDER_VERSION = 3            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
+UNDER_VERSION = 4            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
 
 # 야후 분류(모닝스타 기준) 이름에서 자산 종류를 붙이는 규칙. 위에서부터 먼저 맞는 것을 쓴다
 _ASSET_RULES = [
@@ -741,7 +741,7 @@ _ASSET_RULES = [
     (r"allocation|target[- ]date|target[- ]risk|convertibles", "Multi-Asset"),
     (r"long[- ]short|market neutral|managed futures|multistrategy|multialternative|tactical", "Alternative"),
     (r"bond|government|treasur|corporate|muni|inflation|high yield|multisector|mortgage|bank loan|ultrashort|target maturity|emerging markets local|emerging-markets local|short-term|intermediate-term|long-term", "Bond"),
-    (r"blend|value|growth|large|mid-cap|small|equity|stock|technology|health|financial|utilities|industrials|communications|consumer|natural resources|infrastructure|real estate|energy|miscellaneous sector|foreign|world|china|india|japan|europe|pacific|latin|diversified|global|emerging|asia|miscellaneous region|sector", "Equity"),
+    (r"blend|value|growth|large|mid-cap|small|equity|stock|technology|health|financial|utilities|industrials|communications|consumer|natural resources|infrastructure|real estate|energy|miscellaneous sector|focused|region|stk|foreign|world|china|india|japan|europe|pacific|latin|diversified|global|emerging|asia|miscellaneous region|sector", "Equity"),
 ]
 
 
@@ -761,19 +761,37 @@ def us_asset_class(category, holdings=None):
     return ""
 
 
-def us_under_text(summary, category=None, holdings=None):
+# 야후 분류가 없을 때 종목명으로 자산 종류만이라도 표기하는 규칙 (위에서부터 먼저 맞는 것)
+_NAME_RULES = [
+    (r"option income|covered call|buy-?write|premium income|income strategy", "Option Income"),
+    (r"\bvix\b|volatility", "Volatility"),
+    (r"bitcoin|\bether(?:eum)?\b|crypto|digital asset|solana|\bxrp\b|litecoin|dogecoin|hyperliquid|avalanche|chainlink|cardano|polkadot|\bnear\b|zcash|\bsui\b|\btron\b", "Crypto"),
+    (r"\bgold\b|silver|platinum|palladium|copper|crude|\boil\b|natural gas|uranium|commodit|agricultur", "Commodity"),
+    (r"bond|treasur|t-bill|fixed income|municipal|\bmuni\b|aggregate|credit", "Bond"),
+]
+
+
+def us_name_class(name):
+    n = (name or "").lower()
+    for pat, label in _NAME_RULES:
+        if re.search(pat, n):
+            return label
+    return ""
+
+
+def us_under_text(summary, category=None, holdings=None, name=None):
     """'야후 분류 (자산 종류)' 형식의 일관된 표기. 예: Technology (Equity), Long Government (Bond). 분류가 없으면 빈 문자열.
     설명에 actively managed가 있으면 ', Active'를 덧붙인다"""
     cat = re.sub(r"\s+", " ", category or "").strip()
-    if not cat:
-        return ""
+    if not cat:                                              # 야후가 분류를 안 준 종목: 종목명에서 자산 종류만 표기 (단서가 없으면 빈 값)
+        return us_name_class(name)
     active = bool(re.search(r"\bactively[- ]managed\b|\bactive(?:ly)? (?:ETF|management)\b", summary or "", re.I))
     cls = us_asset_class(cat, holdings)
     parts = [x for x in (cls, "Active" if active else "") if x]
     return f"{cat} ({', '.join(parts)})" if parts else cat
 
 
-def us_get_under(tickers, old_under):
+def us_get_under(tickers, old_under, names=None):
     """{티커: 기초자산 짧은 설명}. 이미 조회한 종목은 그대로 쓰고(old_under), 새 종목만 야후에서 받는다. 실패는 다음 실행 때 다시 시도"""
     out = dict(old_under or {})
     need = [t for t in tickers if t not in out]
@@ -795,7 +813,7 @@ def us_get_under(tickers, old_under):
             res = r.json()["quoteSummary"]["result"][0]
             summ = (res.get("summaryProfile") or {}).get("longBusinessSummary") or (res.get("assetProfile") or {}).get("longBusinessSummary")
             cat = (res.get("fundProfile") or {}).get("categoryName")
-            res_txt = us_under_text(summ, cat, res.get("topHoldings") or {})
+            res_txt = us_under_text(summ, cat, res.get("topHoldings") or {}, (names or {}).get(t))
             if len(samples) < 12:
                 samples.append(f"  {t}: 분류={cat!r} 설명={(summ or '')[:70]!r} -> {res_txt!r}")
             return t, res_txt
@@ -1006,7 +1024,7 @@ def build_us(old, args):
 
     try:                                                    # 기초자산 설명 (실패해도 순위 데이터에는 영향 없음)
         prev = (old or {}).get("under") if (old or {}).get("under_v") == UNDER_VERSION else {}   # 추출 규칙이 바뀌었으면 이전 결과는 버림
-        under = us_get_under(sorted(us_collect_tickers(out, intraday)), prev)
+        under = us_get_under(sorted(us_collect_tickers(out, intraday)), prev, names)
     except Exception as ex:
         log(f"[미국] 기초자산 설명을 가져오지 못했습니다: {type(ex).__name__}: {ex}")
         under = (old or {}).get("under") or {}
