@@ -531,7 +531,7 @@
           if (doc.getElementsByTagName("parsererror").length) throw new Error("양식 해석 오류");
           var map = {}, cs = doc.getElementsByTagName("c");
           for (var i = 0; i < cs.length; i++) map[cs[i].getAttribute("r")] = cs[i];
-          function fill(rows, r0) {                                 // 5행: 티커(C)·종목명(D)·등락률(E). 순위(B)는 양식에 이미 있음
+          function fill(rows, r0) {                                 // 5행: 티커(C)·종목명(D)·등락률(E). 순위(B)는 양식에 이미 있음. 미국 기초자산(G)은 아래에서
             for (var k = 0; k < 5; k++) {
               var r = rows[k], n = r0 + k;
               xmlCell(doc, map, "C" + n, r ? r.ticker : null);
@@ -541,6 +541,12 @@
           }
           fill(kr.top, 4); fill(kr.worst, 12);
           fill(us.top, 20); fill(us.worst, 28);
+          var under = us.d.under;                                     // 미국 쪽 G열(기초자산): 데이터가 있을 때만 채움(없으면 양식의 안내 문구를 그대로 둠). 분류 정보가 없는 종목은 빈칸
+          if (under && Object.keys(under).length) {
+            [[us.top, 20], [us.worst, 28]].forEach(function (b) {
+              for (var k = 0; k < 5; k++) { var r = b[0][k], v = r ? under[r.ticker] : null; xmlCell(doc, map, "G" + (b[1] + k), v || null); }
+            });
+          }
           var ss = doc.getElementsByTagName("sortState"); while (ss.length) ss[0].parentNode.removeChild(ss[0]);
           var out = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(doc.documentElement);
           zip.file("xl/worksheets/sheet1.xml", out);
