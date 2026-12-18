@@ -26,6 +26,11 @@ on:
         default: "all"
         type: choice
         options: [all, kr, us]
+      gate:
+        description: "미국 전용(외부 타이머용): close=새 종가가 있거나 최신 종가가 잠정일 때만 계산, session=개장일에만 계산, none=항상 계산(수동 실행 기본)"
+        default: "none"
+        type: choice
+        options: [none, close, session]
 
 permissions:
   contents: write
@@ -45,6 +50,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           SCHED: ${{ github.event.schedule }}
           INPUT: ${{ github.event.inputs.market }}
+          INPUT_GATE: ${{ github.event.inputs.gate }}
         run: |
           market=all; gate=none; run=true
           if [ "$EVENT" = "schedule" ]; then
@@ -55,6 +61,7 @@ jobs:
             esac
           else
             market="${INPUT:-all}"
+            gate="${INPUT_GATE:-none}"
           fi
           if [ "$gate" = "session" ]; then
             t=$(TZ=America/New_York date +%H%M)
