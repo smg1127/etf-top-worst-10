@@ -74,6 +74,7 @@ WORKERS = 8                 # 동시 요청 수 (너무 키우면 야후가 제�
 US_RANGE = "3mo"
 US_TAIL_RATIO = 0.10       # 최신 날짜는 전체의 10%만 있어도 날짜로 인정(잠정 표시)
 US_FULL_RATIO = 0.85       # 이보다 적게 반영된 날짜는 화면에 '잠정'이라고 알린다
+US_PROVISIONAL_RETRY_HOURS = 24   # 잠정 종가를 자동으로 다시 계산하는 기간 (마감 후 N시간까지)
 US_READY = dt.time(16, 15)  # 미국 동부시간 이 시각 이후 실행하면 오늘 일봉을 확정 종가로 본다
 US_MIN_DOWNLOAD_RATIO = 0.5
 US_MIN_RET = 500
@@ -901,7 +902,55 @@ def us_entry(closes, adjs, D, tdates, names, divs):
     return {"base_date": str(bdate), "n_new": n_new, "n_final": n_final, "floors": floors}
 
 
+def us_probe_last_bar():
+    """SPY 일봉 1개만 받아서 야후에 반영된 가장 최근 일봉 날짜를 본다 (가벼운 확인용). 실패하면 None"""
+    try:
+        sym, sr, a, code, dv = us_fetch_chart("SPY")
+        if sr is None:
+            return None
+        sr = sr.dropna()
+        return sr.index[-1] if len(sr) else None
+    except Exception:
+        return None
+
+
+def us_gate(old, mode):
+    """무거운 미국 계산을 지금 돌려야 하는지 가볍게 확인한다.
+    session: 오늘 미국 정규장이 열린 날일 때만 (휴장일이면 건너뜀)
+    close  : 마감 후 새 종가가 반영됐거나, 최신 종가가 아직 '잠정'일 때만 (이미 완전하면 건너뜀)"""
+    now_et = us_now()
+    last = us_probe_last_bar()
+    if mode == "session":
+        if last is None or now_et is None:
+            return True                                      # 확인 못 하면 안전하게 계산
+        ok = last == now_et.date()
+        if not ok:
+            log(f"[미국] 오늘({now_et.date()})은 일봉이 없어 휴장일로 보고 건너뜁니다 (최근 일봉 {last})")
+        return ok
+    if not old or old.get("stale") or not old.get("dates"):
+        return True
+    latest = old["dates"][0]
+    if (old.get("by_date", {}).get(latest) or {}).get("provisional"):
+        if now_et is not None:                               # 잠정 재시도는 그 종가의 마감(뉴욕 16:00) 후 24시간까지만
+            close_et = dt.datetime.combine(dt.date.fromisoformat(latest), dt.time(16, 0), tzinfo=now_et.tzinfo)
+            if now_et - close_et > dt.timedelta(hours=US_PROVISIONAL_RETRY_HOURS):
+                log(f"[미국] 최신 종가({latest})가 잠정이지만 마감 후 {US_PROVISIONAL_RETRY_HOURS}시간이 지나 재시도하지 않습니다. 다음 개장일 실행에서 다시 받습니다")
+                return False
+        log(f"[미국] 최신 종가({latest})가 아직 잠정이라 다시 계산합니다")
+        return True
+    if last is None:
+        return True
+    final_today = not (now_et is not None and last == now_et.date() and now_et.time() < US_READY)
+    new_close = str(last) > latest and final_today
+    if not new_close:
+        log(f"[미국] 이미 최신이고 완전합니다 (저장 {latest}, 야후 최근 일봉 {last}). 건너뜁니다")
+    return new_close
+
+
 def build_us(old, args):
+    mode = getattr(args, "us_gate", "none")
+    if mode != "none" and not us_gate(old, mode):
+        return None                                         # 갱신할 필요 없음: 기존 데이터를 그대로 둔다
     us_preflight()
 
     log("[미국] ETF 목록을 받는 중...")
@@ -996,6 +1045,8 @@ def main():
     ap.add_argument("--market", choices=["kr", "us", "all"], default="all")
     ap.add_argument("--out", default=DEFAULT_OUT)
     ap.add_argument("--cache-dir", default=DEFAULT_CACHE)
+    ap.add_argument("--us-gate", choices=["none", "session", "close"], default="none",
+                    help="미국: 실행 전에 필요한지 가볍게 확인 (session=개장일에만, close=새 종가/잠정일 때만)")
     args = ap.parse_args()
 
     old = load_old(args.out)
