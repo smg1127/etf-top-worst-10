@@ -34,7 +34,8 @@
     padding: 7px 16px; border-radius: 8px; cursor: pointer; white-space: nowrap; text-align: center; line-height: 1.3;
   }
   .tabs button[aria-selected="true"] { background: var(--card); color: var(--text); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
-  .actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
+  .actions { display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+  .arow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; justify-content: flex-end; }
   .btn {
     border: 1px solid var(--line); background: var(--card); color: var(--text); font: inherit;
     padding: 7px 14px; border-radius: 8px; cursor: pointer;
@@ -96,11 +97,16 @@
       <button role="tab" id="tab-us-pr" data-t="us-pr" aria-selected="false">미국 상장<br>(분배금 미반영)</button>
     </div>
     <div class="actions">
-      <span class="updated" id="updated"></span>
-      <button class="btn" id="refresh" title="게시된 최신 데이터를 다시 불러옵니다">↻ 새로고침</button>
-      <button class="btn" id="copy">표 복사</button>
-      <button class="btn" id="xlsx">엑셀로 받기</button>
-      <button class="btn" id="hana" title="국내·미국(분배금 반영) 상위·하위 5개를 하나증권 양식 엑셀로 받습니다">하나형식 Top5</button>
+      <div class="arow">
+        <span class="updated" id="updated"></span>
+        <button class="btn" id="refresh" title="게시된 최신 데이터를 다시 불러옵니다">↻ 새로고침</button>
+        <button class="btn" id="copy">표 복사</button>
+        <button class="btn" id="xlsx">엑셀로 받기</button>
+      </div>
+      <div class="arow">
+        <button class="btn" id="hana" title="국내·미국(분배금 반영) 상위·하위 5개를 하나증권 양식 엑셀로 받습니다">하나형식(상하위5)</button>
+        <button class="btn" id="hana2">하나형식(등하락이유)</button>
+      </div>
     </div>
   </div>
 
@@ -440,6 +446,61 @@
       t.textContent = String(val); is.appendChild(t); c.appendChild(is);
     }
   }
+  // 엑셀 열 너비(35.75) 안에 들어가도록 긴 영문 종목명을 줄인다 (표 화면의 이름은 그대로)
+  var HANA_MAXW = 35.75;
+  function xlWidth(str) {                                   // 맑은 고딕 11pt 기준 대략적인 엑셀 너비(숫자 '0' = 1)
+    var w = 0;
+    for (var i = 0; i < str.length; i++) {
+      var ch = str.charAt(i), c = str.charCodeAt(i);
+      if (c >= 0xAC00 && c <= 0xD7A3 || c >= 0x3130 && c <= 0x318F || c >= 0x4E00 && c <= 0x9FFF) w += 1.9;
+      else if ("MW".indexOf(ch) >= 0) w += 1.5;
+      else if (ch >= "A" && ch <= "Z") w += 1.15;
+      else if ("mw".indexOf(ch) >= 0) w += 1.35;
+      else if ("ijl".indexOf(ch) >= 0) w += 0.45;
+      else if ("frt".indexOf(ch) >= 0) w += 0.65;
+      else if (ch >= "a" && ch <= "z") w += 0.9;
+      else if (ch >= "0" && ch <= "9") w += 1;
+      else if (ch === " ") w += 0.5;
+      else w += 0.65;
+    }
+    return w;
+  }
+  var HANA_CUT = [                                          // 1단계: 뜻이 같은 군더더기 제거
+    [/^Common (Shares|Units) of Beneficial Interest of /i, ""],
+    [/^(Shares|Units) of Beneficial Interest of /i, ""],
+    [/^The /, ""],
+    [/^Franklin Templeton Digital Holdings Trust Shares of /i, ""],
+    [/:\s*ETF Class Shares$/i, ""],
+    [/\s+ETF Class Shares$/i, " ETF"],
+    [/\s+ETF Shares$/i, " ETF"],
+    [/\s+Exchange[- ]Traded Fund$/i, " ETF"],
+    [/\s+- (Common|Class [A-Z]) Shares$/i, ""],
+    [/\s*\([A-Z]{2,5}\)$/, ""]                              // 끝의 (BTC) 같은 괄호
+  ];
+  var HANA_ABBR = [                                         // 2단계: 흔한 영어 단어 줄임말 (앞에서부터 하나씩 적용하다 폭에 들어오면 멈춤)
+    [/\bExchange[- ]Traded Fund\b/g, "ETF"], [/\bInternational\b/g, "Intl"], [/\bTreasury\b/g, "Treas"], [/\bStrategy\b/g, "Strat"],
+    [/\bIncome\b/g, "Inc"], [/\bTechnology\b/g, "Tech"], [/\bMarkets?\b/g, "Mkt"], [/\bGlobal\b/g, "Glbl"], [/\bOption\b/g, "Opt"],
+    [/\bEquity\b/g, "Eq"], [/\bDividend\b/g, "Div"], [/\bFutures\b/g, "Fut"], [/\bIndex\b/g, "Idx"], [/\bEquipment\b/g, "Equip"],
+    [/\bServices\b/g, "Svcs"], [/\bCommunications?\b/g, "Comm"], [/\bSemiconductors?\b/g, "Semi"],
+    [/\bCommodity\b/g, "Cmdty"], [/\bManagement\b/g, "Mgmt"], [/\bAlternative\b/g, "Alt"], [/\bDiversified\b/g, "Div"],
+    [/\bInvestment\b/g, "Inv"], [/\bPerformance\b/g, "Perf"], [/\bDistribution\b/g, "Dist"], [/\bArtificial Intelligence\b/g, "AI"]
+  ];
+  function hanaName(name) {
+    var n = String(name || "").replace(/\s+/g, " ").trim();
+    if (/[\uAC00-\uD7A3]/.test(n) || xlWidth(n) <= HANA_MAXW) return n;     // 국내(한글) 종목명, 이미 들어가는 이름은 그대로
+    var i;
+    for (i = 0; i < HANA_CUT.length; i++) n = n.replace(HANA_CUT[i][0], HANA_CUT[i][1]).trim();
+    for (i = 0; i < HANA_ABBR.length && xlWidth(n) > HANA_MAXW; i++) n = n.replace(HANA_ABBR[i][0], HANA_ABBR[i][1]);
+    if (xlWidth(n) > HANA_MAXW) n = n.replace(/ (ETF|ETFs|ETNs?|Fund)$/, "");        // 끝의 ETF/Fund 생략
+    if (xlWidth(n) > HANA_MAXW) {                           // 마지막 수단: 단어 단위로 잘라 끝에 … 표시
+      var words = n.split(" ");
+      while (words.length > 1 && xlWidth(words.join(" ") + "…") > HANA_MAXW) words.pop();
+      while (words.length > 1 && /^(&|and|of|the|for|in|on|with|to|-)$/i.test(words[words.length - 1])) words.pop();
+      n = words.join(" ") + "…";
+    }
+    return n;
+  }
+
   function downloadHana() {
     if (!window.JSZip) return toast("엑셀 양식 모듈을 불러오지 못했습니다");
     var kr = hanaView("kr-pr"), us = hanaView("us-tr");
@@ -458,7 +519,7 @@
             for (var k = 0; k < 5; k++) {
               var r = rows[k], n = r0 + k;
               if (isUS) { xmlCell(doc, map, "C" + n, r ? r.ticker : null); }
-              xmlCell(doc, map, "D" + n, r ? r.name : null);
+              xmlCell(doc, map, "D" + n, r ? hanaName(r.name) : null);
               xmlCell(doc, map, "E" + n, r ? r.ret : null);
             }
           }
@@ -502,6 +563,7 @@
   });
   $("xlsx").addEventListener("click", downloadXlsx);
   $("hana").addEventListener("click", downloadHana);
+  $("hana2").addEventListener("click", function () { toast("하나형식(등하락이유)는 준비 중입니다"); });
   load(false);
 })();
 </script>
