@@ -118,8 +118,18 @@
 <script src="vendor/jszip.min.js"></script>
 <script>
 (function () {
-  // 장중(현재가) 항목이 있을 때 처음부터 그걸 보여줄지 (false: 항상 최근 정규장 종가가 기본)
-  var DEFAULT_INTRADAY = false;
+  // 처음 열 때의 비교 시점: 장중(현재가) 항목이 있으면 장중, 없으면 최근 종가
+  //  - 국내: 장중 항목이 있으면 장중 (국내는 장중에만 만들어지고 마감 후 종가로 대체됨)
+  //  - 미국: 수동 갱신으로 장중 항목이 있어도, 지금 미국 정규장이 열려 있을 때만 장중. 장이 끝난 뒤 남은 옛 장중값이 기본으로 뜨는 것을 막음
+  var DEFAULT_INTRADAY = true;
+  function usMarketOpenNow() {                              // 뉴욕 시각 기준 평일 09:30~16:10 (공휴일은 따로 따지지 않음: 휴장일엔 장중 데이터가 만들어지지 않음)
+    try {
+      var p = new Intl.DateTimeFormat("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "numeric", hourCycle: "h23" }).formatToParts(new Date()), o = {};
+      p.forEach(function (x) { o[x.type] = x.value; });
+      var m = (+o.hour) * 60 + (+o.minute);
+      return ["Mon", "Tue", "Wed", "Thu", "Fri"].indexOf(o.weekday) >= 0 && m >= 570 && m < 970;
+    } catch (e) { return false; }
+  }
 
   var TABS = {
     "kr-pr": { market: "kr", basis: "pr", label: "국내", sheet: "국내", file: "국내" },
@@ -173,7 +183,7 @@
     var hasIntra = !!d.intraday, key = selKey;
     if (key === "intraday" && !hasIntra) key = null;
     if (key && key !== "intraday" && !d.by_date[key]) key = null;
-    if (!key) key = (DEFAULT_INTRADAY && hasIntra) ? "intraday" : d.default;
+    if (!key) key = (DEFAULT_INTRADAY && hasIntra && (t.market === "kr" || usMarketOpenNow())) ? "intraday" : d.default;
     var e = key === "intraday" ? d.intraday : d.by_date[key];
     if (!e) return { d: d };
     var src = e, capKey = null;
