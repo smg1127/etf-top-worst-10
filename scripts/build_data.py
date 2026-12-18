@@ -877,7 +877,7 @@ def div_sum(series, bdate, D):
 
 
 def us_rows(picked, divs=None, bdate=None, D=None):
-    """divs를 주면(분배금 반영 순위) 각 종목의 기간 중 분배금도 함께 저장"""
+    """divs를 주면 각 종목의 기간 중 분배금도 함께 저장"""
     out = []
     for i, r in enumerate(picked):
         row = {"rank": i + 1, "ticker": r["티커"], "name": r["종목명"],
@@ -904,7 +904,7 @@ def us_entry(closes, adjs, D, tdates, names, divs):
         for fk, fv in CAP_FLOORS.items():                    # 한 번 조회한 시총은 재사용되므로 선택지가 늘어도 부담이 작다
             top, u1 = us_pick(up, TOP_N, fv)
             worst, u2 = us_pick(dn, TOP_N, fv)
-            dv = divs if key == "tr" else None
+            dv = divs                                              # TR·PR 두 표 모두 기간 중 분배금 표시
             floors[fk][key] = {"top": us_rows(top, dv, bdate, D), "worst": us_rows(worst, dv, bdate, D)}
             unk[fk] += u1 + u2
     for fk in floors:
