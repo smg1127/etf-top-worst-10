@@ -100,6 +100,7 @@
       <button class="btn" id="refresh" title="게시된 최신 데이터를 다시 불러옵니다">↻ 새로고침</button>
       <button class="btn" id="copy">표 복사</button>
       <button class="btn" id="xlsx">엑셀로 받기</button>
+      <button class="btn" id="hana" title="국내·미국(분배금 반영) 상위·하위 5개를 하나증권 양식 엑셀로 받습니다">하나형식 Top5</button>
     </div>
   </div>
 
@@ -114,6 +115,7 @@
 <div class="toast" id="toast"></div>
 
 <script src="vendor/xlsx.mini.min.js"></script>
+<script src="vendor/jszip.min.js"></script>
 <script>
 (function () {
   // 장중(현재가) 항목이 있을 때 처음부터 그걸 보여줄지 (false: 항상 최근 정규장 종가가 기본)
@@ -165,8 +167,8 @@
   function hhmm(iso) { var m = (iso || "").match(/T(\d{2}:\d{2})/); return m ? m[1] : ""; }
 
   // 현재 탭·선택 날짜에 해당하는 보여줄 데이터 계산
-  function getView() {
-    var t = TABS[tab], d = DATA && DATA[t.market];
+  function getView(tk) {
+    var t = TABS[tk || tab], d = DATA && DATA[t.market];
     if (!d || !d.by_date) return { d: d };
     var hasIntra = !!d.intraday, key = selKey;
     if (key === "intraday" && !hasIntra) key = null;
@@ -419,6 +421,59 @@
     }
   }
 
+  // ---- 하나형식 Top5: 첨부 양식(vendor/hana_template.xlsx)의 값만 바꿔 끼워 내려받기 ----
+  function hanaView(tk) {                                   // 선택한 비교 시점·시총 하한을 따르되, 장중(현재가)이면 최근 종가로
+    var keep = selKey; if (selKey === "intraday") selKey = null;
+    try { return getView(tk); } finally { selKey = keep; }
+  }
+  function xmlCell(doc, map, ref, val) {
+    var c = map[ref]; if (!c) return;
+    while (c.firstChild) c.removeChild(c.firstChild);
+    c.removeAttribute("t");
+    if (val == null || val === "") return;
+    var ns = c.namespaceURI;
+    if (typeof val === "number") {
+      var v = doc.createElementNS(ns, "v"); v.textContent = String(val); c.appendChild(v);
+    } else {
+      c.setAttribute("t", "inlineStr");
+      var is = doc.createElementNS(ns, "is"), t = doc.createElementNS(ns, "t");
+      t.textContent = String(val); is.appendChild(t); c.appendChild(is);
+    }
+  }
+  function downloadHana() {
+    if (!window.JSZip) return toast("엑셀 양식 모듈을 불러오지 못했습니다");
+    var kr = hanaView("kr-pr"), us = hanaView("us-tr");
+    if (!kr.top || !kr.top.length || !us.top || !us.top.length) return toast("국내·미국 데이터가 모두 있어야 합니다");
+    var ymd = kr.key.replace(/-/g, "").slice(2);
+    toast("엑셀 만드는 중…");
+    fetch("vendor/hana_template.xlsx").then(function (r) { if (!r.ok) throw new Error("양식 파일 " + r.status); return r.arrayBuffer(); })
+      .then(function (buf) { return JSZip.loadAsync(buf); })
+      .then(function (zip) {
+        return zip.file("xl/worksheets/sheet1.xml").async("string").then(function (xml) {
+          var doc = new DOMParser().parseFromString(xml, "application/xml");
+          if (doc.getElementsByTagName("parsererror").length) throw new Error("양식 해석 오류");
+          var map = {}, cs = doc.getElementsByTagName("c");
+          for (var i = 0; i < cs.length; i++) map[cs[i].getAttribute("r")] = cs[i];
+          function fill(rows, r0, cols, isUS) {                     // 5행: 국내는 종목명·등락률, 미국은 티커·종목명·등락률
+            for (var k = 0; k < 5; k++) {
+              var r = rows[k], n = r0 + k;
+              if (isUS) { xmlCell(doc, map, "C" + n, r ? r.ticker : null); }
+              xmlCell(doc, map, "D" + n, r ? r.name : null);
+              xmlCell(doc, map, "E" + n, r ? r.ret : null);
+            }
+          }
+          fill(kr.top, 3, 0, false); fill(kr.worst, 10, 0, false);
+          fill(us.top, 19, 0, true); fill(us.worst, 27, 0, true);
+          var ss = doc.getElementsByTagName("sortState"); while (ss.length) ss[0].parentNode.removeChild(ss[0]);
+          var out = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + new XMLSerializer().serializeToString(doc.documentElement);
+          zip.file("xl/worksheets/sheet1.xml", out);
+          return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", compression: "DEFLATE" });
+        });
+      })
+      .then(function (blob) { saveBlob(blob, ymd + "_TOP5WORST5.xlsx"); toast("하나형식 Top5를 내려받았습니다"); })
+      .catch(function (e) { toast("하나형식 파일을 만들지 못했습니다 (" + (e && e.message ? e.message : e) + ")"); });
+  }
+
   // ---- 데이터 불러오기 / 새로고침 ----
   function load(manual) {
     var btn = $("refresh"), before = DATA && DATA.generated_at;
@@ -446,6 +501,7 @@
     copyText(txt).then(function () { toast("복사했습니다. 엑셀에 붙여넣으세요"); }, function () { toast("복사에 실패했습니다"); });
   });
   $("xlsx").addEventListener("click", downloadXlsx);
+  $("hana").addEventListener("click", downloadHana);
   load(false);
 })();
 </script>
