@@ -229,7 +229,7 @@
     var max = 0;
     rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
     var t = el("table"), head = el("tr"), ph = priceHeads(v); if (v.showUnder) t.className = "withund";
-    [["#", "rank"], ["티커", ""], ["종목명", ""]].concat(v.showUnder ? [["기초자산", ""]] : [].concat([[ph[0], "num"], [ph[1], "num"]])
+    [["#", "rank"], ["티커", ""], ["종목명", ""]].concat(v.showUnder ? [[retHead(v), "num"], ["기초자산", ""]] : [].concat([[ph[0], "num"], [ph[1], "num"]])
       .concat(v.isUS ? [[divHead(v), "num"]] : [])
       .concat([[retHead(v), "num"]])
       .concat(v.showCap ? [[capHead(v), "num"]] : []))
@@ -246,14 +246,15 @@
       tr.appendChild(el("td", "rank", r.rank));
       tr.appendChild(el("td", "tk", r.ticker));
       var nm = el("td", "nm"); nm.title = r.name; nm.appendChild(el("span", "nmt", r.name)); tr.appendChild(nm);
-      if (v.showUnder) { var ud = (v.d.under || {})[r.ticker] || "-"; var un = el("td", "nm und"); un.title = ud; un.appendChild(el("span", "nmt", ud)); tr.appendChild(un); tb.appendChild(tr); return; }
-      tr.appendChild(el("td", "num px", fmtPx(r.base, v.isUS)));
-      tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
-      if (v.isUS) tr.appendChild(el("td", "num px", fmtDiv(r, v)));
       var rt = el("td", "num ret");
       var sp = el("span", r.ret >= 0 ? "pos" : "neg", fmtRet(r.ret));
       var bar = el("i"); bar.style.width = (max ? Math.max(4, Math.abs(r.ret) / max * 100) : 0) + "%";
-      rt.appendChild(sp); rt.appendChild(bar); tr.appendChild(rt);
+      rt.appendChild(sp); rt.appendChild(bar);
+      if (v.showUnder) { tr.appendChild(rt); var ud = (v.d.under || {})[r.ticker] || "-"; var un = el("td", "nm und"); un.title = ud; un.appendChild(el("span", "nmt", ud)); tr.appendChild(un); tb.appendChild(tr); return; }
+      tr.appendChild(el("td", "num px", fmtPx(r.base, v.isUS)));
+      tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
+      if (v.isUS) tr.appendChild(el("td", "num px", fmtDiv(r, v)));
+      tr.appendChild(rt);
       if (v.showCap) tr.appendChild(el("td", "num", fmtCap(r.cap, v.isUS)));
       tb.appendChild(tr);
     });
