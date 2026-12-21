@@ -536,8 +536,86 @@ def build_kr(old, args):
             intraday["asof"] = now.isoformat(timespec="minutes")
             log(f"[국내] 장중(현재가) 항목 생성: {intraday['asof']}")
 
+    try:                                                    # 기초자산 (실패해도 순위 데이터에는 영향 없음)
+        prev = (old or {}).get("under") if (old or {}).get("under_v") == KR_UNDER_VERSION else {}
+        under = kr_get_under(sorted(us_collect_tickers(out, intraday)), prev, names)
+    except Exception as ex:
+        log(f"[국내] 기초자산을 가져오지 못했습니다: {type(ex).__name__}: {ex}")
+        under = (old or {}).get("under") or {}
+
     return {"dates": dates, "default": dates[0], "cap_default": KR_DEFAULT_FLOOR, "n_leveraged": n_lev, "by_date": out,
-            "intraday": intraday, "div_error": div_error}
+            "intraday": intraday, "div_error": div_error, "under": under, "under_v": KR_UNDER_VERSION}
+
+
+KR_UNDER_VERSION = 1         # 국내 기초자산 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
+
+# 국내 ETF 자산 종류 규칙 (종목명 + 네이버 기초지수명에서 위에서부터 먼저 맞는 것). 못 맞추면 '주식'
+_KR_CLASS_RULES = [
+    (r"비트코인|이더리움|가상자산|암호화폐|크립토|bitcoin|ether(?:eum)?\b", "가상자산"),
+    (r"vix|변동성", "변동성"),
+    (r"커버드콜|프리미엄|옵션|위클리|covered call|buy-?write", "옵션인컴"),
+    (r"달러선물|엔선물|유로선물|위안.*선물|환율|통화선물|usd futures|currency", "통화"),
+    (r"골드|금현물|금선물|krx\s*금|은선물|은현물|구리|원유|wti|원자재|농산물|커머디티|gsci|천연가스|탄소배출|팔라듐|백금|\bgold\b|silver|crude|copper|commodit", "원자재"),
+    (r"채권|국채|국고채|회사채|단기채|장기채|중기채|통안|금리|cd금리|kofr|sofr|머니마켓|하이일드|크레딧|단기자금|mmf|파킹|treasury|\bbond|aggregate|t-bill", "채권"),
+    (r"자산배분|혼합|tdf|밸런스|멀티에셋|올웨더|multi[- ]asset|balanced", "혼합자산"),
+]
+
+
+def kr_asset_class(name, idx=""):
+    t = f"{name or ''} {idx or ''}".lower()
+    for pat, label in _KR_CLASS_RULES:
+        if re.search(pat, t):
+            return label
+    return "주식"
+
+
+def kr_under_text(idx, name):
+    """'기초지수명 (자산 종류)' 형식. 예: 코스피 200 (주식), MKF 국고채지수(총수익) (채권). 액티브면 ', 액티브' 추가.
+    기초지수 정보가 없으면 종목명에서 주식이 아닌 자산 종류가 읽힐 때만 종류만 표기하고, 아니면 빈 문자열"""
+    idx = re.sub(r"\s+", " ", idx or "").strip()
+    active = bool(re.search(r"액티브|active", name or "", re.I))
+    cls = kr_asset_class(name, idx)
+    if not idx:
+        return cls if cls != "주식" else ""
+    parts = [cls] + (["액티브"] if active else [])
+    return f"{idx} ({', '.join(parts)})"
+
+
+def kr_get_under(tickers, old_under, names=None):
+    """{티커: 기초자산 짧은 설명}. 이미 조회한 종목은 재사용하고 새 종목만 네이버 모바일 API에서 받는다. 실패는 다음 실행 때 다시 시도"""
+    out = dict(old_under or {})
+    need = [t for t in tickers if t not in out]
+    if not need:
+        return out
+    samples = []
+
+    def one(t):
+        try:
+            r = requests.get(f"https://m.stock.naver.com/api/stock/{t}/integration", headers=H, timeout=15)
+            if r.status_code != 200:
+                return t, None
+            idx = ""
+            for ti in (r.json().get("totalInfos") or []):
+                if ti.get("code") == "etfBaseIdx" or ti.get("key") == "기초지수":
+                    idx = ti.get("value") or ""
+                    break
+            txt = kr_under_text(idx, (names or {}).get(t))
+            if len(samples) < 12:
+                samples.append(f"  {t} {(names or {}).get(t)}: 기초지수={idx!r} -> {txt!r}")
+            return t, txt
+        except Exception:
+            return t, None
+
+    got = 0
+    with ThreadPoolExecutor(min(WORKERS, 6)) as ex:
+        for t, v in ex.map(one, need):
+            if v is not None:
+                out[t] = v
+                got += 1
+    log(f"[국내] 기초자산 {got}/{len(need)}개 새로 가져옴")
+    for line in samples:
+        log(line)
+    return out
 
 
 def kr_pair(px, vol, D, tdates, raw=None):
