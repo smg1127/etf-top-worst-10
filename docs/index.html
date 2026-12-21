@@ -363,7 +363,7 @@
     N.push(v.isUS ? "레버리지·인버스는 종목명 패턴으로 제외(Ultra, 2X·3X, Leverage, Inverse, Bull, Bear, Short, WeeklyPay 등)"
                   : "레버리지·인버스는 종목명 패턴으로 제외(레버리지, 인버스, 곱버스, 2X·○배, Leverage, Inverse, Bull, Bear 등)");
     if (v.showUnder) N.push(v.isUS ? "기초자산은 Yahoo Finance 펀드 분류(모닝스타 기준)에 자산 종류(주식·채권·원자재 등)를 규칙으로 붙인 영문 표기이며, '-'는 분류 정보 없음"
-                  : "기초자산은 네이버 증권의 ETF 기초지수에 자산 종류(주식·채권·원자재 등)를 종목명 규칙으로 붙인 표기이며, '-'는 정보 없음");
+                  : "기초자산은 종목명에서 운용사명을 뺀 이름에 자산 종류(주식·채권·원자재 등)를 붙인 표기이며, 종목명만으로 알기 어려운 경우 네이버 증권의 기초지수명을 사용. '-'는 정보 없음");
     N.forEach(function (t) { notes.appendChild(el("li", "", t)); });
   }
 
