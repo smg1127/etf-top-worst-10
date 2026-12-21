@@ -547,7 +547,7 @@ def build_kr(old, args):
             "intraday": intraday, "div_error": div_error, "under": under, "under_v": KR_UNDER_VERSION}
 
 
-KR_UNDER_VERSION = 1         # 국내 기초자산 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
+KR_UNDER_VERSION = 2         # 국내 기초자산 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
 
 # 국내 ETF 자산 종류 규칙 (종목명 + 네이버 기초지수명에서 위에서부터 먼저 맞는 것). 못 맞추면 '주식'
 _KR_CLASS_RULES = [
@@ -569,16 +569,39 @@ def kr_asset_class(name, idx=""):
     return "주식"
 
 
+_KR_BRANDS = {"KODEX", "TIGER", "ACE", "RISE", "SOL", "PLUS", "HANARO", "KOSEF", "ARIRANG", "TIME", "TIMEFOLIO", "KIWOOM", "KBSTAR",
+              "KINDEX", "FOCUS", "TRUSTON", "HEROES", "WOORI", "BNK", "MIGHTY", "마이티", "마이다스", "히어로즈", "파워", "대신", "에셋플러스",
+              "1Q", "KOACT", "UNICORN", "유니콘", "삼성", "미래에셋", "한화", "신한", "NH", "DAISHIN343", "SMART", "TOP", "ITF"}
+_KR_GENERIC = re.compile(r"액티브|active|plus|etf|인덱스|index|\(합성[^)]*\)|\(합성\)|\(h\)|\(uh\)|\btr\b|총수익|지수", re.I)
+
+
+def kr_core_name(name):
+    """종목명에서 운용사 브랜드(KODEX, TIGER 등)와 환헤지 표기를 떼고 남은 핵심 이름. (핵심 이름, 환헤지 여부)"""
+    n = re.sub(r"\s+", " ", name or "").strip()
+    hedged = bool(re.search(r"\((?:합성\s*)?H\)", n))
+    parts = n.split(" ", 1)
+    if len(parts) == 2 and (parts[0].upper() in _KR_BRANDS or re.fullmatch(r"[A-Za-z]{3,}", parts[0])):
+        n = parts[1]
+    n = re.sub(r"\((?:합성\s*)?(?:UH|H)\)|\(합성\)", "", n).strip()
+    return n, hedged
+
+
 def kr_under_text(idx, name):
-    """'기초지수명 (자산 종류)' 형식. 예: 코스피 200 (주식), MKF 국고채지수(총수익) (채권). 액티브면 ', 액티브' 추가.
-    기초지수 정보가 없으면 종목명에서 주식이 아닌 자산 종류가 읽힐 때만 종류만 표기하고, 아니면 빈 문자열"""
+    """'핵심 종목명 (자산 종류[, 환헤지][, 액티브])' 형식. 예: 미국S&P500 (주식), 국고채3년 (채권), 골드선물 (원자재, 환헤지).
+    종목명만으로는 무엇인지 알기 어려운 경우(200, TOP10 처럼 한글이 없고 짧거나, 군더더기만 남는 경우)에는 네이버 기초지수명을 대신 쓴다.
+    둘 다 없으면 빈 문자열(화면에 '-')"""
     idx = re.sub(r"\s+", " ", idx or "").strip()
+    core, hedged = kr_core_name(name)
+    rest = _KR_GENERIC.sub("", core).strip(" -_/")
+    vague = len(rest) < 3 or (not re.search(r"[가-힣]", rest) and len(rest) <= 6)
     active = bool(re.search(r"액티브|active", name or "", re.I))
     cls = kr_asset_class(name, idx)
-    if not idx:
+    label = idx if (vague and idx) else (core if not vague else "")
+    label = re.sub(r"\s*액티브\s*$", "", label).strip() or label            # 끝의 '액티브'는 태그로 따로 표시
+    if not label:
         return cls if cls != "주식" else ""
-    parts = [cls] + (["액티브"] if active else [])
-    return f"{idx} ({', '.join(parts)})"
+    tags = [cls] + (["환헤지"] if hedged else []) + (["액티브"] if active else [])
+    return f"{label} ({', '.join(tags)})"
 
 
 def kr_get_under(tickers, old_under, names=None):
