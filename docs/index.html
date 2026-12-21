@@ -146,7 +146,7 @@
   var selCap = { kr: null, us: null };                       // 선택한 시총 하한: "0"(제한 없음) / 미국 "10","30","50" ($M) / 국내 억원
   var selKey = null;                       // 선택한 비교 시점: 'YYYY-MM-DD' 또는 'intraday'
   var VIEW = null;
-  var SHOW_UNDER = (function () { try { return localStorage.getItem("showUnder") === "1"; } catch (e) { return false; } })();   // 미국 탭 '기초자산' 열 표시 여부
+  var SHOW_UNDER = (function () { try { return localStorage.getItem("showUnder") === "1"; } catch (e) { return false; } })();   // '기초자산' 열 표시 여부
 
   function $(id) { return document.getElementById(id); }
   function el(tag, cls, text) {
@@ -205,8 +205,8 @@
     return { d: d, key: key, e: e, capKey: capKey, capKeys: e.floors ? Object.keys(e.floors).sort(function (a, b) { return a - b; }) : [], unknown: src.n_cap_unknown,
       nFinal: (src.n_final != null ? src.n_final : e.n_final), top: rows.top || [], worst: rows.worst || [], intraday: key === "intraday", pc: key === "intraday" && isPostClose(e, t.market === "us"), isUS: t.market === "us", t: t,
       showCap: t.market === "us" || (rows.top || []).concat(rows.worst || []).some(function (r) { return r.cap != null; }),
-      hasUnder: t.market === "us" && !!d.under && Object.keys(d.under).length > 0,
-      showUnder: SHOW_UNDER && t.market === "us" && !!d.under && Object.keys(d.under).length > 0 };
+      hasUnder: !!d.under && Object.keys(d.under).length > 0,
+      showUnder: SHOW_UNDER && !!d.under && Object.keys(d.under).length > 0 };
   }
 
   function priceHeads(v) { var u = v.isUS ? " (달러)" : " (원)"; return ["기준 종가" + u, (v.intraday && !v.pc ? "현재가" : "종가") + u]; }
@@ -362,7 +362,8 @@
                               : "PR 수익률은 분배금 미반영된 가격 수익률(단순 종가 기준)");
     N.push(v.isUS ? "레버리지·인버스는 종목명 패턴으로 제외(Ultra, 2X·3X, Leverage, Inverse, Bull, Bear, Short, WeeklyPay 등)"
                   : "레버리지·인버스는 종목명 패턴으로 제외(레버리지, 인버스, 곱버스, 2X·○배, Leverage, Inverse, Bull, Bear 등)");
-    if (v.showUnder) N.push("기초자산은 Yahoo Finance 펀드 분류(모닝스타 기준)에 자산 종류(주식·채권·원자재 등)를 규칙으로 붙인 영문 표기이며, '-'는 분류 정보 없음");
+    if (v.showUnder) N.push(v.isUS ? "기초자산은 Yahoo Finance 펀드 분류(모닝스타 기준)에 자산 종류(주식·채권·원자재 등)를 규칙으로 붙인 영문 표기이며, '-'는 분류 정보 없음"
+                  : "기초자산은 네이버 증권의 ETF 기초지수에 자산 종류(주식·채권·원자재 등)를 종목명 규칙으로 붙인 표기이며, '-'는 정보 없음");
     N.forEach(function (t) { notes.appendChild(el("li", "", t)); });
   }
 
