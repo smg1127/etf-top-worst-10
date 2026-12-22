@@ -702,6 +702,31 @@ def us_get_etf_list():
     return out.drop_duplicates("티커").reset_index(drop=True)
 
 
+_SPLIT_FIXED = set()         # 야후 가격에 분할이 반영되지 않아 직접 보정한 티커
+
+
+def fix_splits(series, splits):
+    """분할/병합이 가격에 반영되지 않은 경우(분할일 전후 가격 비율이 분할 비율에 가까움)에만 분할일 이전 가격을 보정한다.
+    이미 야후가 반영했다면(전후 비율이 1 근처) 건드리지 않는다. splits: [(분할일, 비율)], 비율 = 새 주식 수 / 옛 주식 수 (10대1 분할이면 10). -> (Series, 보정 여부)"""
+    import math
+    s2, fixed = series.copy(), False
+    for d, r in sorted(splits):
+        if not r or r <= 0 or abs(math.log(r)) < 0.4:      # 비율이 1.5배 안팎이면 일반 변동과 구분이 어려워 보정하지 않음
+            continue
+        pre = s2[s2.index < d].dropna()
+        post = s2[s2.index >= d].dropna()
+        if pre.empty or post.empty or post.iloc[0] <= 0:
+            continue
+        ratio = float(pre.iloc[-1] / post.iloc[0])
+        if ratio <= 0:
+            continue
+        e_split, e_none = abs(math.log(ratio / r)), abs(math.log(ratio))
+        if e_split < e_none and e_split < 0.2:
+            s2[s2.index < d] = s2[s2.index < d] / r
+            fixed = True
+    return s2, fixed
+
+
 def us_fetch_chart(sym):
     """
     야후 일봉 -> (티커, 종가 Series, 수정종가 Series, 응답코드, 분배금 Series)
@@ -712,7 +737,7 @@ def us_fetch_chart(sym):
     code = 0
     for attempt in range(3):
         try:
-            r = http_get(url, params={"range": US_RANGE, "interval": "1d", "events": "div"}, timeout=15)
+            r = http_get(url, params={"range": US_RANGE, "interval": "1d", "events": "div,splits"}, timeout=15)
             code = r.status_code
             if code == 429:                                  # 요청 제한: 잠깐 쉬고 재시도
                 time.sleep(3 * (attempt + 1))
@@ -735,7 +760,22 @@ def us_fetch_chart(sym):
                     dv[d] = dv.get(d, 0.0) + float(v["amount"])
                 except Exception:
                     continue
-            return sym, s[keep], a[keep], 200, pd.Series(dv, dtype=float)
+            s, a = s[keep], a[keep]
+            sp = []                                          # 분할/병합 이력: 야후가 가격에 반영 못 한 경우를 직접 보정
+            for v in ((j.get("events") or {}).get("splits") or {}).values():
+                try:
+                    d = pd.Timestamp(dt.datetime.fromtimestamp(int(v["date"]) + off, dt.timezone.utc).date())
+                    sp.append((d, float(v["numerator"]) / float(v["denominator"])))
+                except Exception:
+                    continue
+            if sp:
+                s.index, a.index = pd.to_datetime(s.index), pd.to_datetime(a.index)
+                s, f1 = fix_splits(s, sp)
+                a, f2 = fix_splits(a, sp)
+                s.index, a.index = [x.date() for x in s.index], [x.date() for x in a.index]
+                if f1 or f2:
+                    _SPLIT_FIXED.add(sym)
+            return sym, s, a, 200, pd.Series(dv, dtype=float)
         except Exception:
             code = 0
             time.sleep(1)
@@ -1074,6 +1114,7 @@ def build_us(old, args):
     log(f"[미국] ETF {n_all}개 중 레버리지/인버스 {n_ex}개 제외 -> {len(etfs)}개")
 
     log("[미국] 가격을 받는 중... (5분 안팎 걸릴 수 있습니다)")
+    _SPLIT_FIXED.clear()
     closes, adjs, divs = us_download(list(etfs["티커"]))
     if closes.empty or closes.shape[1] < len(etfs) * US_MIN_DOWNLOAD_RATIO:
         got = 0 if closes.empty else closes.shape[1]
@@ -1113,6 +1154,8 @@ def build_us(old, args):
     if not out:
         raise RuntimeError("계산 가능한 비교 시점이 없습니다")
     dates = sorted(out, reverse=True)
+    if _SPLIT_FIXED:
+        log(f"[미국] 분할/병합 가격 보정 {len(_SPLIT_FIXED)}개: " + ", ".join(sorted(_SPLIT_FIXED)[:20]))
     log(f"[미국] 비교 가능 일자 {len(dates)}개, 최신 {dates[0]} (기준일 {out[dates[0]]['base_date']})")
 
     intraday = None
@@ -1131,7 +1174,7 @@ def build_us(old, args):
         under = (old or {}).get("under") or {}
 
     return {"dates": dates, "default": dates[0], "cap_default": DEFAULT_FLOOR, "n_listed": int(n_all), "n_leveraged": int(n_ex),
-            "by_date": out, "intraday": intraday, "under": under, "under_v": UNDER_VERSION, "debug": debug}
+            "by_date": out, "intraday": intraday, "under": under, "under_v": UNDER_VERSION, "split_fixed": sorted(_SPLIT_FIXED), "debug": debug}
 
 
 # =====================================================================
