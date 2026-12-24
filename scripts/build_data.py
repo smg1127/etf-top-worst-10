@@ -867,13 +867,15 @@ def us_download(symbols):
 # ---------------------------------------------------------------------
 # 기초자산(추종지수) 짧은 설명: 야후 펀드 설명에서 지수 이름을 뽑아 영어 그대로 25자 이내로 줄인다 (AI 사용 안 함)
 # ---------------------------------------------------------------------
-UNDER_VERSION = 4            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
+UNDER_VERSION = 5            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
 
 # 야후 분류(모닝스타 기준) 이름에서 자산 종류를 붙이는 규칙. 위에서부터 먼저 맞는 것을 쓴다
 _ASSET_RULES = [
     (r"digital assets|crypto|bitcoin|ether", "Crypto"),
     (r"^trading--.*volatil|volatil", "Volatility"),
-    (r"^trading--", ""),                                       # 레버리지/기타 거래용 분류는 자산 종류를 붙이지 않음
+    (r"^trading--.*(equity|equities)", "Equity"),              # 'Trading--Leveraged Equity' 등도 기초는 주식
+    (r"^trading--.*commodit", "Commodity"),
+    (r"^trading--", ""),                                       # 그 외 거래용 분류는 자산 종류를 붙이지 않음
     (r"^equity ", "Equity"),                                   # Equity Energy, Equity Precious Metals 등은 해당 업종 주식
     (r"derivative income|options? trading|buywrite|covered call", "Option Income"),
     (r"^commodit|precious metals(?! equity)|^gold|^silver|^natural gas|^oil\b|agricultur", "Commodity"),
@@ -920,12 +922,28 @@ def us_name_class(name):
     return ""
 
 
+def us_summary_class(summary):
+    """야후 분류가 없는 신규 종목용: 펀드 설명문에서 자산 종류만 읽는다 (확실한 표현이 있을 때만)"""
+    t = (summary or "").lower()
+    if not t:
+        return ""
+    if re.search(r"covered call|writes? (?:call )?options|option[- ]income|options? premium", t):
+        return "Option Income"
+    if re.search(r"commodit|futures contracts? on (?:gold|silver|oil|crude)|physical (?:gold|silver|platinum|palladium)", t):
+        return "Commodity"
+    if re.search(r"treasur|fixed[- ]income|\bbonds?\b|debt securities", t):
+        return "Bond"
+    if re.search(r"equity securities|common stocks?|\bequities\b|publicly[- ]traded companies|shares of companies|stocks? of", t):
+        return "Equity"
+    return ""
+
+
 def us_under_text(summary, category=None, holdings=None, name=None):
     """'야후 분류 (자산 종류)' 형식의 일관된 표기. 예: Technology (Equity), Long Government (Bond). 분류가 없으면 빈 문자열.
     설명에 actively managed가 있으면 ', Active'를 덧붙인다"""
     cat = re.sub(r"\s+", " ", category or "").strip()
     if not cat:                                              # 야후가 분류를 안 준 종목: 종목명에서 자산 종류만 표기 (단서가 없으면 빈 값)
-        return us_name_class(name)
+        return us_name_class(name) or us_summary_class(summary)
     active = bool(re.search(r"\bactively[- ]managed\b|\bactive(?:ly)? (?:ETF|management)\b", summary or "", re.I))
     cls = us_asset_class(cat, holdings)
     parts = [x for x in (cls, "Active" if active else "") if x]
