@@ -1169,6 +1169,13 @@ def build_us(old, args):
         if n_bar < n_all_t * US_FULL_RATIO:
             e["provisional"] = True                       # 야후 반영이 덜 끝난 날짜: 화면에 '잠정'으로 표시
         out[str(D.date())] = e
+    # 이미 완전하게(확정) 저장된 날짜를, 이번 실행의 덜 채워진 '잠정' 결과로 덮어쓰지 않는다 (야후 응답이 일시적으로 부실했을 때 보호)
+    old_by = (old or {}).get("by_date") or {}
+    for k in list(out):
+        oe = old_by.get(k)
+        if out[k].get("provisional") and oe and not oe.get("provisional") and not (old or {}).get("stale"):
+            log(f"[미국] {k}: 이번 결과가 잠정({out[k].get('coverage')})이라 이전에 저장된 확정 값을 유지합니다")
+            out[k] = oe
     if not out:
         raise RuntimeError("계산 가능한 비교 시점이 없습니다")
     dates = sorted(out, reverse=True)
