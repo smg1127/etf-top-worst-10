@@ -79,6 +79,43 @@
   .empty { padding: 36px 16px; text-align: center; color: var(--muted); }
   footer { margin-top: 22px; color: var(--muted); font-size: 12.5px; }
   footer li { margin: 2px 0; }
+  .mmeta { display: none; }
+  @media (max-width: 640px) {                                   /* 모바일: 표를 카드형 목록으로 */
+    .wrap { padding: 16px 12px 36px; }
+    header h1 { font-size: 19px; }
+    header ul.sub { font-size: 12.5px; padding-left: 16px; }
+    .bar-top { flex-direction: column; align-items: stretch; gap: 10px; margin: 14px 0 10px; }
+    .tabs { display: grid; grid-template-columns: repeat(3, 1fr); }
+    .tabs button { padding: 7px 4px; font-size: 13px; white-space: normal; }
+    .actions { display: grid; grid-template-columns: 1fr .85fr 1fr 1.45fr; gap: 6px; }
+    .updated { grid-column: 1 / -1; font-size: 12px; }
+    .btn { padding: 8px 2px; font-size: 12px; white-space: nowrap; }
+    .meta { gap: 8px 12px; font-size: 12.5px; margin-bottom: 12px; }
+    .meta > span:first-child { flex: 1 1 100%; display: flex; align-items: center; gap: 6px; }
+    .meta > span:first-child select { flex: 1; min-width: 0; margin-left: 0; }
+    .card h2 { padding: 11px 14px; font-size: 14px; }
+    .card table, .card tbody { display: block; }
+    .card thead { display: none; }
+    .card tr { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; column-gap: 10px; row-gap: 1px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+    .card tr:last-child { border-bottom: 0; }
+    .card td { display: block; padding: 0; border: 0; white-space: normal; min-width: 0; }
+    .card td.rank { grid-column: 1; grid-row: 1 / span 3; width: auto; align-self: start; padding-top: 2px; font-size: 13px; text-align: left; }
+    .card td.tk { grid-column: 2; grid-row: 1; font-size: 14px; }
+    .card td.nm, .card table.withund td.nm { grid-column: 2; grid-row: 2; width: auto; max-width: none; min-width: 0; }
+    .card td.nm .nmt { -webkit-line-clamp: 2; }
+    .card td.px, .card td.cap { display: none; }
+    .mmeta { display: block; margin-top: 3px; font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+    .mmeta .mi { display: inline-block; white-space: nowrap; margin-right: 10px; }
+    .card td.ret { grid-column: 3; grid-row: 1 / span 2; align-self: center; min-width: 0; padding: 0; text-align: right; font-size: 15px; }
+    .card td.ret i { display: none; }
+    .card td.ret span { display: inline-block; padding: 5px 10px; border-radius: 8px; min-width: 84px; text-align: right; }
+    .card td.ret .pos { background: var(--bar-up); } .card td.ret .neg { background: var(--bar-down); }
+    .card td.tk { font-size: 15px; }
+    .card td.nm { font-size: 13px; }
+    .card td.und, .card table.withund td.und { grid-column: 2; grid-row: 3; margin-top: 2px; width: auto; }
+    .card td.und .nmt { -webkit-line-clamp: 2; }
+    footer { font-size: 12px; }
+  }
   .toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); background: #1b1f27; color: #fff;
     padding: 9px 16px; border-radius: 8px; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   .toast.show { opacity: .95; }
@@ -245,7 +282,16 @@
       var tr = el("tr");
       tr.appendChild(el("td", "rank", r.rank));
       tr.appendChild(el("td", "tk", r.ticker));
-      var nm = el("td", "nm"); nm.title = r.name; nm.appendChild(el("span", "nmt", r.name)); tr.appendChild(nm);
+      var nm = el("td", "nm"); nm.title = r.name; nm.appendChild(el("span", "nmt", r.name));
+      if (!v.showUnder) {                                        // 모바일 전용 요약 줄(PC에서는 숨김): 기준 종가 → 종가 · 분배금 · 시가총액
+        var mm = ["기준 " + fmtPx(r.base, v.isUS) + " → " + (v.intraday && !v.pc ? "현재 " : "종가 ") + fmtPx(r.last, v.isUS)];
+        if (v.isUS && r.div > 0) mm.push("분배금 " + fmtDiv(r, v));
+        if (v.showCap) mm.push("시총 " + fmtCap(r.cap, v.isUS) + (v.isUS ? "억달러" : "억원"));
+        var mw = el("span", "mmeta");
+        mm.forEach(function (t) { mw.appendChild(el("span", "mi", t)); });
+        nm.appendChild(mw);
+      }
+      tr.appendChild(nm);
       var rt = el("td", "num ret");
       var sp = el("span", r.ret >= 0 ? "pos" : "neg", fmtRet(r.ret));
       var bar = el("i"); bar.style.width = (max ? Math.max(4, Math.abs(r.ret) / max * 100) : 0) + "%";
@@ -255,7 +301,7 @@
       tr.appendChild(el("td", "num px", fmtPx(r.last, v.isUS)));
       if (v.isUS) tr.appendChild(el("td", "num px", fmtDiv(r, v)));
       tr.appendChild(rt);
-      if (v.showCap) tr.appendChild(el("td", "num", fmtCap(r.cap, v.isUS)));
+      if (v.showCap) tr.appendChild(el("td", "num cap", fmtCap(r.cap, v.isUS)));
       tb.appendChild(tr);
     });
     t.appendChild(tb);
