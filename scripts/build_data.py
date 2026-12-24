@@ -702,6 +702,7 @@ def us_get_etf_list():
     return out.drop_duplicates("티커").reset_index(drop=True)
 
 
+_DIAG = {"dup": 0, "null_last": 0, "last": {}}   # 점검용: 같은 날짜 일봉이 중복된 종목 수, 마지막 일봉이 빈 값인 종목 수, 마지막 일봉 날짜별 종목 수
 _SPLIT_FIXED = set()         # 야후 가격에 분할이 반영되지 않아 직접 보정한 티커
 
 
@@ -752,6 +753,14 @@ def us_fetch_chart(sym):
             adjv = adj[0]["adjclose"] if adj and adj[0].get("adjclose") else closes
             s = pd.Series(closes, index=idx, dtype=float)
             a = pd.Series(adjv, index=idx, dtype=float)
+            try:                                             # 점검용 집계 (실패해도 무시)
+                _DIAG["dup"] += int(s.index.has_duplicates)
+                _DIAG["null_last"] += int(pd.isna(s.iloc[-1]))
+                ld = str(s.index[-1]); _DIAG["last"][ld] = _DIAG["last"].get(ld, 0) + 1
+            except Exception:
+                pass
+            if s.index.has_duplicates:                       # 같은 날짜가 두 번 오면 빈 값이 아닌 마지막 값을 쓴다
+                s, a = s.groupby(level=0).last(), a.groupby(level=0).last()
             keep = ~s.index.duplicated(keep="last")
             dv = {}
             for v in ((j.get("events") or {}).get("dividends") or {}).values():
@@ -1133,6 +1142,7 @@ def build_us(old, args):
 
     log("[미국] 가격을 받는 중... (5분 안팎 걸릴 수 있습니다)")
     _SPLIT_FIXED.clear()
+    _DIAG.update({"dup": 0, "null_last": 0, "last": {}})
     closes, adjs, divs = us_download(list(etfs["티커"]))
     if closes.empty or closes.shape[1] < len(etfs) * US_MIN_DOWNLOAD_RATIO:
         got = 0 if closes.empty else closes.shape[1]
@@ -1153,7 +1163,8 @@ def build_us(old, args):
         raise RuntimeError("거래일 데이터가 부족합니다")
     cov = coverage(closes)
     debug = {"now_et": now_et.isoformat(timespec="minutes") if now_et is not None else None,
-             "cover": [[str(d.date()), cov[d][0], cov[d][1]] for d in closes.index[-4:]]}
+             "cover": [[str(d.date()), cov[d][0], cov[d][1]] for d in closes.index[-4:]],
+             "fetch": {"dup": _DIAG["dup"], "null_last": _DIAG["null_last"], "last": dict(sorted(_DIAG["last"].items())[-5:])}}
     log("[미국] 최근 일봉 확보 현황: " + ", ".join(f"{d.date()} {cov[d][0]}/{cov[d][1]}" for d in closes.index[-4:]))
 
     out = {}
