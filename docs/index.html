@@ -371,6 +371,11 @@
     N.forEach(function (t) { notes.appendChild(el("li", "", t)); });
   }
 
+  function todayKST() {                                      // 내려받는 오늘의 한국 날짜 YYMMDD (PC 시간대와 무관)
+    var p = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    return p.replace(/-/g, "").slice(2);
+  }
+
   function toast(msg) {
     var t = $("toast"); t.textContent = msg; t.classList.add("show");
     setTimeout(function () { t.classList.remove("show"); }, 1600);
@@ -564,7 +569,7 @@
           return zip.generateAsync({ type: "blob", mimeType: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", compression: "DEFLATE" });
         });
       })
-      .then(function (blob) { saveBlob(blob, ymd + (kr.intraday && !kr.pc ? "_장중" : "_종가") + "_TOP5WORST5.xlsx"); toast("하나형식 Top5를 내려받았습니다"); })
+      .then(function (blob) { saveBlob(blob, todayKST() + "_TOP5&WORST5.xlsx"); toast("하나형식 Top5를 내려받았습니다"); })
       .catch(function (e) { toast("하나형식 파일을 만들지 못했습니다 (" + (e && e.message ? e.message : e) + ")"); });
   }
 
