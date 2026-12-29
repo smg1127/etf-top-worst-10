@@ -704,6 +704,8 @@ def us_get_etf_list():
 
 _DIAG = {"dup": 0, "null_last": 0, "last": {}}   # 점검용: 같은 날짜 일봉이 중복된 종목 수, 마지막 일봉이 빈 값인 종목 수, 마지막 일봉 날짜별 종목 수
 _SPLIT_FIXED = set()         # 야후 가격에 분할이 반영되지 않아 직접 보정한 티커
+_SPLIT_GUESS = set()         # 그중 야후에 분할 이력조차 없어 가격·거래량 패턴으로 추정해 보정한 티커
+_SPLIT_RATIOS = (2, 3, 4, 5, 6, 8, 10, 12, 15, 20, 25, 30, 40, 50, 100)
 
 
 def fix_splits(series, splits):
@@ -726,6 +728,39 @@ def fix_splits(series, splits):
             s2[s2.index < d] = s2[s2.index < d] / r
             fixed = True
     return s2, fixed
+
+
+def detect_splits(series, volume, known, recent=15):
+    """야후에 분할/병합 이력이 없을 때, 최근 일봉에서 패턴으로 추정한다. 아래를 모두 만족할 때만 인정:
+    1) 하루 사이 종가가 정수 배수(2·3·4·5·10·20…)에 가깝게(오차 약 12% 이내) 바뀜  2) 거래량이 반대 방향으로 크게 변함
+    (병합이면 거래량 급감, 분할이면 급증)  3) 야후 이력에 같은 시기의 분할이 없음. -> [(날짜, 비율)] (fix_splits와 같은 형식, 병합 1대10이면 0.1)"""
+    import math
+    out = []
+    s = series.dropna()
+    if volume is None or len(s) < 8:
+        return out
+    idx = list(s.index)
+    for i in range(max(6, len(idx) - recent), len(idx)):
+        d, p0, p1 = idx[i], float(s.iloc[i - 1]), float(s.iloc[i])
+        if p0 <= 0 or p1 <= 0 or any(abs((d - kd).days) <= 3 for kd, _ in known):
+            continue
+        x = p0 / p1
+        if 1 / 1.8 < x < 1.8:
+            continue
+        fwd = x > 1                                          # 가격이 떨어짐 = 분할(주식 수 증가)
+        mag = x if fwd else 1 / x
+        n = min(_SPLIT_RATIOS, key=lambda q: abs(math.log(mag / q)))
+        if abs(math.log(mag / n)) > 0.12:
+            continue
+        prior = volume.reindex(idx[max(0, i - 6):i]).dropna()
+        prior = prior[prior > 0]
+        vc = volume.get(d)
+        if len(prior) < 3 or vc is None or pd.isna(vc):
+            continue
+        vm = float(prior.median())
+        if (fwd and vc >= 2 * vm) or (not fwd and vc <= 0.5 * vm):
+            out.append((d, float(n) if fwd else 1.0 / n))
+    return out
 
 
 def us_fetch_chart(sym):
@@ -770,6 +805,14 @@ def us_fetch_chart(sym):
                 except Exception:
                     continue
             s, a = s[keep], a[keep]
+            vol = None                                       # 거래량: 분할/병합 추정에만 사용 (없어도 무방)
+            try:
+                vq = j["indicators"]["quote"][0].get("volume")
+                if vq:
+                    vol = pd.Series(vq, index=idx, dtype=float).groupby(level=0).last()
+                    vol = vol[~vol.index.duplicated(keep="last")].reindex(s.index)
+            except Exception:
+                vol = None
             sp = []                                          # 분할/병합 이력: 야후가 가격에 반영 못 한 경우를 직접 보정
             for v in ((j.get("events") or {}).get("splits") or {}).values():
                 try:
@@ -777,13 +820,24 @@ def us_fetch_chart(sym):
                     sp.append((d, float(v["numerator"]) / float(v["denominator"])))
                 except Exception:
                     continue
+            s.index, a.index = pd.to_datetime(s.index), pd.to_datetime(a.index)
             if sp:
-                s.index, a.index = pd.to_datetime(s.index), pd.to_datetime(a.index)
                 s, f1 = fix_splits(s, sp)
                 a, f2 = fix_splits(a, sp)
-                s.index, a.index = [x.date() for x in s.index], [x.date() for x in a.index]
                 if f1 or f2:
                     _SPLIT_FIXED.add(sym)
+            try:                                             # 야후 이력에 없는 분할/병합은 가격·거래량 패턴으로 추정
+                if vol is not None:
+                    vol.index = pd.to_datetime(vol.index)
+                    g = detect_splits(s, vol, sp)
+                    if g:
+                        s, f3 = fix_splits(s, g)
+                        a, f4 = fix_splits(a, g)
+                        if f3 or f4:
+                            _SPLIT_FIXED.add(sym); _SPLIT_GUESS.add(sym)
+            except Exception:
+                pass
+            s.index, a.index = [x.date() for x in s.index], [x.date() for x in a.index]
             return sym, s, a, 200, pd.Series(dv, dtype=float)
         except Exception:
             code = 0
@@ -1141,7 +1195,7 @@ def build_us(old, args):
     log(f"[미국] ETF {n_all}개 중 레버리지/인버스 {n_ex}개 제외 -> {len(etfs)}개")
 
     log("[미국] 가격을 받는 중... (5분 안팎 걸릴 수 있습니다)")
-    _SPLIT_FIXED.clear()
+    _SPLIT_FIXED.clear(); _SPLIT_GUESS.clear()
     _DIAG.update({"dup": 0, "null_last": 0, "last": {}})
     closes, adjs, divs = us_download(list(etfs["티커"]))
     if closes.empty or closes.shape[1] < len(etfs) * US_MIN_DOWNLOAD_RATIO:
@@ -1192,6 +1246,8 @@ def build_us(old, args):
     dates = sorted(out, reverse=True)
     if _SPLIT_FIXED:
         log(f"[미국] 분할/병합 가격 보정 {len(_SPLIT_FIXED)}개: " + ", ".join(sorted(_SPLIT_FIXED)[:20]))
+        if _SPLIT_GUESS:
+            log(f"[미국] 그중 패턴 추정 보정 {len(_SPLIT_GUESS)}개: " + ", ".join(sorted(_SPLIT_GUESS)[:20]))
     log(f"[미국] 비교 가능 일자 {len(dates)}개, 최신 {dates[0]} (기준일 {out[dates[0]]['base_date']})")
 
     intraday = None
@@ -1210,7 +1266,7 @@ def build_us(old, args):
         under = (old or {}).get("under") or {}
 
     return {"dates": dates, "default": dates[0], "cap_default": DEFAULT_FLOOR, "n_listed": int(n_all), "n_leveraged": int(n_ex),
-            "by_date": out, "intraday": intraday, "under": under, "under_v": UNDER_VERSION, "split_fixed": sorted(_SPLIT_FIXED), "debug": debug}
+            "by_date": out, "intraday": intraday, "under": under, "under_v": UNDER_VERSION, "split_fixed": sorted(_SPLIT_FIXED), "split_guess": sorted(_SPLIT_GUESS), "debug": debug}
 
 
 # =====================================================================
