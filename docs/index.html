@@ -52,7 +52,7 @@
   .badge { background: var(--live-bg); color: var(--live-text); border-radius: 6px; padding: 1px 8px; font-weight: 600; font-size: 12px; }
   .banner { background: var(--warn-bg); color: var(--warn-text); border-radius: 10px; padding: 10px 14px; margin-bottom: 14px; font-size: 13px; }
   .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+  @media (max-width: 1279px) { .grid { grid-template-columns: 1fr; } }     /* 두 표가 나란히 놓이려면 폭이 충분해야 함 */
   .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
   .card h2 { margin: 0; padding: 14px 16px; font-size: 15px; border-bottom: 1px solid var(--line); display: flex; align-items: center; gap: 8px; }
   .card h2 .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
@@ -79,6 +79,14 @@
   .empty { padding: 36px 16px; text-align: center; color: var(--muted); }
   footer { margin-top: 22px; color: var(--muted); font-size: 12.5px; }
   footer li { margin: 2px 0; }
+  @media (min-width: 641px) {                                   /* PC: 상위·하위 표의 열 폭을 같게 고정하고, 종목명은 줄바꿈해 전부 표시 */
+    .card table { table-layout: fixed; }
+    .card th, .card td { padding: 9px 5px; }
+    th.rank { width: 28px; } th.tk { width: 68px; } th.px { width: 76px; } th.dv { width: 58px; } th.ret { width: 88px; } th.cap { width: 70px; }
+    table.withund th.nm { width: 34%; }
+    td.nm { max-width: none; width: auto; min-width: 0; }
+    td.nm .nmt { display: block; overflow: visible; -webkit-line-clamp: unset; overflow-wrap: anywhere; }
+  }
   .mmeta { display: none; }
   @media (max-width: 640px) {                                   /* 모바일: 표를 카드형 목록으로 */
     .wrap { padding: 16px 12px 36px; }
@@ -266,10 +274,10 @@
     var max = 0;
     rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
     var t = el("table"), head = el("tr"), ph = priceHeads(v); if (v.showUnder) t.className = "withund";
-    [["#", "rank"], ["티커", ""], ["종목명", ""]].concat(v.showUnder ? [[retHead(v), "num"], ["기초자산", ""]] : [].concat([[ph[0], "num"], [ph[1], "num"]])
-      .concat(v.isUS ? [[divHead(v), "num"]] : [])
-      .concat([[retHead(v), "num"]])
-      .concat(v.showCap ? [[capHead(v), "num"]] : []))
+    [["#", "rank"], ["티커", "tk"], ["종목명", "nm"]].concat(v.showUnder ? [[retHead(v), "num ret"], ["기초자산", "und"]] : [].concat([[ph[0], "num px"], [ph[1], "num px"]])
+      .concat(v.isUS ? [[divHead(v), "num dv"]] : [])
+      .concat([[retHead(v), "num ret"]])
+      .concat(v.showCap ? [[capHead(v), "num cap"]] : []))
       .forEach(function (h) {
         var th = el("th", h[1]), m = h[0].match(/^(.+?) (\(.+\))$/);
         if (m) { th.appendChild(document.createTextNode(m[1])); th.appendChild(el("br")); th.appendChild(document.createTextNode(m[2])); }
