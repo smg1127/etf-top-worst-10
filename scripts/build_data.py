@@ -24,7 +24,11 @@ stale(오래된 데이터) 표시를 남깁니다. 실패가 있으면 종료 �
 """
 import argparse
 import bisect
+import collections
+import csv
 import datetime as dt
+import difflib
+import math
 import io
 import json
 import os
@@ -930,7 +934,7 @@ def us_download(symbols):
 # ---------------------------------------------------------------------
 # 기초자산(추종지수) 짧은 설명: 야후 펀드 설명에서 지수 이름을 뽑아 영어 그대로 25자 이내로 줄인다 (AI 사용 안 함)
 # ---------------------------------------------------------------------
-UNDER_VERSION = 7            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
+UNDER_VERSION = 8            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
 
 # 야후 분류(모닝스타 기준) 이름에서 자산 종류를 붙이는 규칙. 위에서부터 먼저 맞는 것을 쓴다
 _ASSET_RULES = [
@@ -1077,7 +1081,7 @@ _K_COIN = [(r"bitcoin|\bbtc\b", "비트코인"), (r"ether(?:eum)?\b|\beth\b", "�
 _K_COMM = [(r"electric vehicle metals|battery metals|ev metals", "배터리 금속"), (r"electricity|power futures", "전력"), (r"\bgold\b", "금"), (r"silver", "은"), (r"platinum", "백금"), (r"palladium", "팔라듐"), (r"copper", "구리"), (r"uranium", "우라늄"),
            (r"natural gas|\bnatgas\b", "천연가스"), (r"brent", "브렌트유"), (r"crude|\bwti\b|\boil\b", "원유"), (r"gasoline", "휘발유"),
            (r"wheat|corn|soybean|sugar|coffee|cocoa|cotton|livestock|agricultur|grains?", "농산물"), (r"industrial metals|base metals", "산업금속"),
-           (r"precious metals", "귀금속"), (r"carbon", "탄소배출권"), (r"lumber", "목재"), (r"energy (?:commodit|futures)", "에너지 원자재")]
+           (r"precious metals", "귀금속"), (r"carbon (?:credit|allowance|emission|future)|carbon strategy|\bcarbon\b(?! (?:transition|optimi[sz]ed|efficient|aware|neutral|reduction|readiness))(?!.*(?:equity|msci|s&p|russell|index))", "탄소배출권"), (r"lumber", "목재"), (r"energy (?:commodit|futures)", "에너지 원자재")]
 _K_STRAT = [
     (r"covered[- ]call|buy-?write|\bcc\b", "커버드콜"), (r"option income|options? premium|premium income|income strategy|yieldmax|yield ?boost|0dte|put[- ]write|growth (?:&|and) income|high income|boosted income|enhanced income|yield prem(?:ium)?|target income|income boost|defined income", "옵션 인컴"),
     (r"buffer|defined (?:outcome|protection|volatility|risk)|structured (?:outcome|alt)|alt(?:ernative)? protection|swan sos|managed (?:risk|volatility)|drawdown|collar(?:ed)?|downside protect|floor|accelerat", "버퍼 전략"), (r"managed futures|trend|systematic", "매니지드 퓨처스"),
@@ -1142,8 +1146,8 @@ _K_BOND_DUR = [(r"extended duration|25\s+year|zero[- ]coupon|strips|30[- ]year",
                (r"0-3 year|1-3 year|short[- ]term|short duration|\bshort\b|1-5|0-5", "단기"),
                (r"long[- ]term|long duration|20\+|20-year|20 year|twenty year|15\+?\s+year|10\+|25\+|\blong\b", "장기"),
                (r"intermediate|7-10|3-7|5-10|5-year|7-year|10-year|mid[- ]term", "중기")]
-_K_BOND_BODY = [(r"cmbs|\babs\b|asset[- ]backed", "자산유동화채"), (r"money market|prime money|reserve|sofr|\bbox\b", "단기 머니마켓"), (r"convertible", "전환사채"), (r"tax[- ]exempt", "지방채"), (r"bank loan|senior loan|leveraged loan", "선순위 대출"), (r"\bclo\b", "CLO"),
-                (r"mortgage|\bmbs\b|securitized", "모기지채"), (r"\btips\b|inflation", "물가연동채"), (r"muni", "지방채"),
+_K_BOND_BODY = [(r"cmbs|\babs\b|asset[- ]backed", "자산유동화채"), (r"money market|prime money|reserve|sofr|\bbox\b", "머니마켓"), (r"convertible", "전환사채"), (r"tax[- ]exempt", "지방채"), (r"bank loan|senior loan|leveraged loan", "선순위 대출"), (r"\bclo\b", "CLO"),
+                (r"mortgage|\bmbs\b|securitized|gnma|ginnie|agency mbs", "모기지채"), (r"\btips\b|inflation", "물가연동채"), (r"muni", "지방채"),
                 (r"high[- ]yield|junk", "하이일드채"), (r"floating|floater|variable rate", "변동금리채"),
                 (r"corporate|investment[- ]grade|\bcredit\b", "회사채"), (r"treasur|government|\bgovt\b|t-bill", "국채"),
                 (r"aggregate|\bcore\b|total bond|broad|universal|multisector|multi-sector", "종합채권")]
@@ -1152,13 +1156,26 @@ _K_BOND_BODY = [(r"cmbs|\babs\b|asset[- ]backed", "자산유동화채"), (r"mone
 def us_under_ko(name, category=None, summary=None, holdings=None):
     """종목명·야후 분류·설명문으로 만드는 한글 기초자산 설명. 예: '글로벌 사이버보안 주식', '리플 현물', '미국 대형주 커버드콜 액티브'.
     모든 종목에 같은 규칙을 적용한다. 단서가 전혀 없으면 빈 문자열"""
-    n = re.sub(r"\s+", " ", (name or "")).lower()
+    n = re.sub(r"\s+", " ", re.sub(r"[짰®™]|\?\?", " ", (name or ""))).lower()
+    gx = bool(re.search(r"\bglobal x\b", n))          # 'Global X'는 운용사 이름이라 지역(글로벌)으로 읽으면 안 된다
+    if gx:
+        n = re.sub(r"\bglobal x\b", " ", n)
+        n = re.sub(r"\s+", " ", n).strip()
     cat = re.sub(r"\s+", " ", (category or "")).strip().lower()
     summ = (summary or "").lower()
     strat = _k_all(_K_STRAT, n, 2)
     if not strat and re.search(r"covered call|writes? (?:call )?options|option[- ]income", summ):
         strat = ["커버드콜" if "covered call" in summ else "옵션 인컴"]
     sfx = _k_suffix(n, summ, strat)
+    if "버퍼 전략" in strat:                      # 'Innovator ... Buffer ETF - July' 처럼 만기 월이 이름에 있는 버퍼형: 기준지수 + 만기월
+        months = []
+        for i, mname in enumerate(("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1):
+            if re.search(r"\b" + mname + r"[a-z]*\b", n) and i not in months:
+                months.append(i)
+        if months and len(months) <= 2:
+            idx = next((lab for pat, lab in ((r"bitcoin", "비트코인"), (r"s&p 500|u\.s\. equity|us equity", "S&P500"), (r"nasdaq", "나스닥100"), (r"russell 2000|small cap", "러셀2000(미국 소형주)"),
+                                           (r"international developed|eafe|developed market", "선진국(미국 제외)"), (r"emerging", "신흥국"), (r"20\+ year|treasury", "미국 20년물 국채"), (r"\bgold\b", "금")) if re.search(pat, n)), "S&P500")
+            return f"{idx} 버퍼 전략 ({'·'.join(str(m) for m in months)}월 만기)" + (" 액티브" if re.search(r"\bactive\b", n) else "")
     region = _k_first(_K_REGION, n)
     exchina = bool(re.search(r"\bex[- ]?china\b|china ex(?![- ]state)", n))
     if exchina and region == "중국":
@@ -1178,7 +1195,7 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
     # 1) 가상자산
     coins = _k_all(_K_COIN, n, 3)
     if coins or re.search(r"crypto|digital asset", n) or cat == "digital assets":
-        if re.search(r"miners?|mining|companies|industry|blockchain|related", n):
+        if re.search(r"miners?|mining|companies|industry|infrastructure|ecosystem|blockchain|related", n):
             return ("블록체인·가상자산 관련 기업 주식" + sfx).strip()
         if not strat and re.search(r"income|premium|yield|covered|option", n):
             strat = ["옵션 인컴"]; sfx = _k_suffix(n, summ, strat)
@@ -1190,6 +1207,8 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
         return (base + kind + sfx).strip()
 
     # 2) 변동성
+    if re.search(r"debasement", n):
+        return "통화가치 하락 헤지 멀티에셋" + sfx
     if re.search(r"rate volatility", n):
         return "미국 금리 변동성" + sfx
     if re.search(r"\bvix\b|volatility index", n) or cat == "volatility":
@@ -1197,11 +1216,11 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
         return ("미국 주식 변동성" + (f" {term}" if term else "") + "(VIX 선물)" + sfx).strip()
 
     # 3) 채권
-    bondy = bool(re.search(r"bond|treasur|t-bill|fixed income|municipal|\bmuni\b|aggregate|\bcredit\b|\btips\b|inflation[- ]protect|floating rate|mortgage|\bmbs\b|\bclo\b|loan|debt|securitized|high yield|junk|convertible|preferred|\bgovt\b|government|duration|inflation[- ]linked|ladder|tax[- ]exempt|strips|zero coupon|cmbs|\babs\b|asset[- ]backed|money market|sofr|investment[- ]grade|corporate|core plus|core bond|short maturity|multi-sector|(?:flexible|strategic|opportunistic|ultra[- ]short|short[- ]term|diversified|total return) (?:income|return)|ultra-?short", n))
+    bondy = bool(re.search(r"bond|treasur|t-bill|fixed income|municipal|\bmuni\b|aggregate|\bcredit\b|\btips\b|inflation[- ]protect|floating rate|mortgage|\bmbs\b|\bclo\b|loan|debt|securitized|high yield|junk|convertible|preferred|\bgovt\b|government|duration|inflation[- ]linked|ladder|tax[- ]exempt|strips|zero coupon|gnma|ginnie|preferred (?:stock|securities)|cmbs|\babs\b|asset[- ]backed|money market|sofr|investment[- ]grade|corporate|core plus|core bond|short maturity|multi-sector|(?:flexible|strategic|opportunistic|ultra[- ]short|short[- ]term|diversified|total return) (?:income|return)|ultra-?short", n))
     if not bondy and cat:
         bondy = us_asset_class(category) in ("Bond", "Preferred")
-    if bondy and not re.search(r"equity|stock|dividend|reit|real estate|\bacwi\b|commodit|gold|crude|crypto|currency", n):
-        if re.search(r"preferred", n) or "preferred" in cat:
+    if bondy and not re.search(r"equity|(?<!preferred )stock|dividend|reit|real estate|\bacwi\b|commodit|gold|crude|crypto|(?<!hard )(?<!local )currency", n):
+        if re.search(r"preferred", n) or "preferred" in cat:   # (아래 일반 채권 처리보다 먼저)
             return ((rtxt or "미국") + " 우선주" + sfx).strip()
         body = _k_first(_K_BOND_BODY, n) or "채권"
         dur = _k_first(_K_BOND_DUR, n)
@@ -1215,6 +1234,8 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
     # 4) 원자재·귀금속
     if re.search(r"breakwave|freight futures|tanker shipping|dry bulk", n):
         return ("원유 운반선 운임(선물)" if "tanker" in n else "건화물선 운임(선물)" if "dry" in n else "해운 운임(선물)") + sfx
+    if re.search(r"oil (?:&|and) gas|\boil\b.*\bgas\b", n) and re.search(r"exploration|production|e&p|drilling|refin|midstream|integrated", n) and not re.search(r"miners?|mining", n):
+        return ((region or "미국") + " 원유·가스 " + ("탐사·생산" if re.search(r"exploration|production|e&p", n) else "정유·중류" if re.search(r"refin|midstream", n) else "") + " 주식").replace("  ", " ").strip() + sfx
     comm = _k_first(_K_COMM, n)
     if comm == "우라늄" and not re.search(r"physical|trust|futures", n):
         comm = ""
@@ -1245,7 +1266,7 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
     if re.search(r"managed futures|long[/ -]short|market neutral|trend|global macro|\bmacro\b", n) or cat in ("managed futures", "long-short equity", "market neutral", "multistrategy", "systematic trend"):
         lab = "글로벌 매크로" if re.search(r"macro", n) else ("매니지드 퓨처스" if re.search(r"managed futures|trend", n) or cat in ("managed futures", "systematic trend") else ("시장중립" if "neutral" in n else "롱숏"))
         return (lab + _k_suffix(n, summ, [x for x in strat if x not in ("매니지드 퓨처스", "롱숏", "전술적 운용")])).strip()
-    if re.search(r"currencyshares|dollar index|\bcurrency\b", n) or cat in ("currency", "multicurrency"):
+    if (re.search(r"currencyshares|dollar index|\bcurrency\b", n) and not re.search(r"currency[- ]hedged|hedged|equity|msci|stock", n)) or cat in ("currency", "multicurrency"):
         return "통화 (" + (_k_first([(r"yen|japan", "엔화"), (r"euro", "유로"), (r"dollar|usd", "달러"), (r"yuan|china", "위안"), (r"pound|sterling", "파운드")], n) or "외환") + ")"
 
     # 6) 주식
@@ -1269,6 +1290,8 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
         txt = (txt + " 옵션 인컴").strip() if kind == "옵션 인컴" else (txt if re.search(r"주$|채$|원자재|종합|가상|통화|배분|멀티|롱숏|중립|퓨처스|변동성|우선주|지방채|국채|대출", txt) else txt + " 주식")
         return txt.strip() + sfx
     reg = rtxt
+    if gx and not reg and sector and not cap and not style:
+        reg = "글로벌"                                     # Global X의 테마형은 보통 글로벌 대상
     if not reg and not exchina and _K_CATEGORY.get(cat) and _K_CATEGORY[cat][0]:
         reg = _K_CATEGORY[cat][0]
     sec = sector[0] if sector else ""
@@ -1421,58 +1444,267 @@ def us_under_text(summary, category=None, holdings=None, name=None):
     return f"{cat} ({', '.join(parts)})" if parts else cat
 
 
-def us_get_under(tickers, old_under, names=None, retry=()):
-    """{티커: 기초자산 짧은 설명}. 이미 조회한 종목은 그대로 쓰고(old_under), 새 종목만 야후에서 받는다. 실패는 다음 실행 때 다시 시도"""
-    out = dict(old_under or {})
+# ---------------------------------------------------------------------
+# 기초자산 표기: ①사전(under_dict.csv: 사람이 쓴 설명) ②사전의 비슷한 종목 이름을 본떠 만들기 ③규칙으로 생성 + 사전 문체로 보정
+# 그리고 이미 있는 종목의 변경(이름·야후 분류 변경)을 감지해 다시 만든다
+# ---------------------------------------------------------------------
+_HERE = os.path.dirname(os.path.abspath(__file__))
+_UD = {}            # {티커: (종목명, 설명)}
+_UD_NN = None       # 비슷한 이름 찾기용 색인
+_UD_MODEL = {}      # 액티브 여부 판별 가중치
+_UD_LOADED = False
+_MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
+_MRE = re.compile(r"\b(?:january|february|march|april|may|june|july|august|september|october|november|december|jan|feb|mar|apr|jun|jul|aug|sept|sep|oct|nov|dec)\b", re.I)
+
+
+def us_under_load():
+    global _UD, _UD_NN, _UD_MODEL, _UD_LOADED
+    if _UD_LOADED:
+        return
+    _UD_LOADED = True
+    try:
+        with open(os.path.join(_HERE, "under_dict.csv"), encoding="utf-8-sig", newline="") as f:
+            for r in csv.DictReader(f):
+                t = (r.get("ticker") or "").strip().upper()
+                d = re.sub(r"\s+", " ", r.get("desc") or "").strip()
+                if t and d:
+                    _UD[t] = ((r.get("name") or "").strip(), d)
+    except Exception as ex:
+        log(f"[미국] 기초자산 사전(under_dict.csv)을 읽지 못했습니다: {type(ex).__name__}: {ex}")
+    try:
+        with open(os.path.join(_HERE, "under_model.json"), encoding="utf-8") as f:
+            _UD_MODEL = json.load(f)
+    except Exception:
+        _UD_MODEL = {}
+    rows = [(t, n, d) for t, (n, d) in _UD.items() if n]
+    _UD_NN = {"rows": rows, "norm": [_u_norm(n) for _, n, _ in rows], "inv": collections.defaultdict(list)}
+    for i, (_, n, _) in enumerate(rows):
+        for tk in _u_toks(n):
+            _UD_NN["inv"][tk].append(i)
+    log(f"[미국] 기초자산 사전 {len(_UD)}개 불러옴 (이름 있는 {len(rows)}개는 유사종목 찾기에 사용)")
+
+
+def _u_norm(name):
+    n = _MRE.sub("#", (name or "").lower())
+    n = re.sub(r"\d+", "#", n)
+    n = re.sub(r"[^a-z# &+]", " ", n)
+    return re.sub(r"\s+", " ", n).strip()
+
+
+def _u_toks(name):
+    return set(_u_norm(name).split()) - {"#", "etf", "fund", "the", "trust", "and", "of", "&"}
+
+
+def _u_months(name):
+    out = []
+    for i, m in enumerate(_MONTHS, 1):
+        if re.search(r"\b" + m + r"[a-z]*\b", (name or "").lower()) and i not in out:
+            out.append(i)
+    return out
+
+
+def us_same_family(a, b):
+    """이름의 월·연도·숫자만 다르면 같은 종목군으로 본다 (버퍼 ETF의 월별 시리즈 등)"""
+    if difflib.SequenceMatcher(None, _u_norm(a), _u_norm(b)).ratio() >= 0.75:
+        return True
+    ta, tb = _u_toks(a), _u_toks(b)             # 한쪽 이름이 다른 쪽에 통째로 들어 있으면(표기 길이만 다른 경우) 같은 종목
+    small, big = (ta, tb) if len(ta) <= len(tb) else (tb, ta)
+    return len(small) >= 2 and small <= big
+
+
+def us_nn_desc(name, exclude=None, th=0.88):
+    """사전에서 이름이 가장 비슷한 종목의 설명을 가져와 월·연도만 새 이름에 맞춘다. 비슷한 종목이 없으면 None"""
+    us_under_load()
+    if not _UD_NN or not name:
+        return None
+    tk = _u_toks(name)
+    if not tk:
+        return None
+    cnt = collections.Counter()
+    for x in tk:
+        lst = _UD_NN["inv"].get(x, ())
+        if len(lst) > 600:
+            continue
+        for i in lst:
+            cnt[i] += 1
+    nn = _u_norm(name)
+    best_i, best_r = None, 0.0
+    for i, _ in cnt.most_common(75):
+        if exclude and _UD_NN["rows"][i][0] == exclude:
+            continue
+        r = difflib.SequenceMatcher(None, nn, _UD_NN["norm"][i]).ratio()
+        if r > best_r:
+            best_i, best_r = i, r
+    if best_i is None or best_r < th:
+        return None
+    _, src_name, desc = _UD_NN["rows"][best_i]
+    m_new = _u_months(name)
+    if m_new and re.search(r"\d{1,2}(?:[·,/]\d{1,2})*월", desc):
+        desc = re.sub(r"\d{1,2}(?:[·,/]\d{1,2})*월", "·".join(str(x) for x in m_new) + "월", desc, count=1)
+    y_new, y_old = re.findall(r"\b(20[2-4]\d)\b", name), re.findall(r"\b(20[2-4]\d)\b", src_name)
+    if y_new and y_old and y_new != y_old:
+        for a, b in zip(y_old, y_new):
+            desc = desc.replace(a, b)
+    return desc
+
+
+def us_is_active(name):
+    m = _UD_MODEL or {}
+    if not m.get("w"):
+        return bool(re.search(r"\bactive\b", (name or "").lower()))
+    t = re.findall(r"[a-z0-9&+]+", re.sub(r"\s+", " ", (name or "").lower()))
+    f = set(t) | {a + " " + b for a, b in zip(t, t[1:])}
+    z = m.get("bias", 0) + sum(m["w"].get(k, 0) for k in f)
+    return 1 / (1 + math.exp(-max(-30, min(30, z)))) >= m.get("th", 0.5)
+
+
+_U_SUB = [(r"\(만기 (\d{4})년\)", r"(\1만기)"), (r"만기 (\d{4})년", r"(\1만기)"), (r"버퍼 전략 \(([\d·]+)월 만기\)", r"버퍼(\1월)"),
+          (r"선진국\(미국 제외\)", "해외"), (r"신흥국", "신흥시장"), (r"미국 부동산 주식", "미국 리츠"), (r"부동산 주식", "리츠"), (r"비트코인", "Bitcoin"), (r"이더리움", "Ether"),
+          (r"나스닥100", "Nasdaq100"), (r"러셀2000\(미국 소형주\)", "Russell2000"), (r"(.+?) 주식 환헤지", r"환헷지 \1 주식"), (r"환헤지", "환헷지")]
+
+
+def us_style(txt, name):
+    """규칙으로 만든 문구를 사전의 문체(어휘·액티브 표기)에 가깝게 다듬는다"""
+    for a, b in _U_SUB:
+        txt = re.sub(a, b, txt or "")
+    if txt and "액티브" not in txt and "레버리지" not in txt and "인버스" not in txt and us_is_active(name):
+        txt += " 액티브"
+    return txt.strip()
+
+
+def us_under_make(t, name, cat=None, summ=None, hold=None):
+    """사전에 없는 종목의 설명: 비슷한 종목 이름이 사전에 있으면 그것을 본뜨고, 아니면 규칙 생성 + 문체 보정"""
+    nn = us_nn_desc(name, exclude=t)
+    if nn:
+        return nn, "유사"
+    return us_style(us_under_any(t, name, cat, summ, hold or {}), name), "규칙"
+
+
+def us_yahoo_profile(t, crumb):
+    r = ys_get(f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{t}",
+               params={"modules": "summaryProfile,fundProfile,assetProfile,topHoldings", "crumb": crumb})
+    if r.status_code != 200:
+        return None
+    res = r.json()["quoteSummary"]["result"][0]
+    summ = (res.get("summaryProfile") or {}).get("longBusinessSummary") or (res.get("assetProfile") or {}).get("longBusinessSummary")
+    return {"cat": (res.get("fundProfile") or {}).get("categoryName") or "", "summ": summ, "hold": res.get("topHoldings") or {}}
+
+
+RECHECK_DAYS = 30     # 이름이 같아도 이 기간마다 야후 분류를 다시 확인해 바뀌었는지 본다
+
+
+def us_get_under(tickers, old_under, names=None, retry=(), chk=None, fetch=None, today=None):
+    """{티커: 기초자산 설명}, {티커: 점검 기록}. 사전 > 유사종목 > 규칙 순. 변경(이름·야후 분류)이 감지된 종목은 다시 만든다.
+    chk[티커] = {n: 마지막으로 본 이름, c: 마지막으로 본 야후 분류, d: 분류 확인일, x: 1이면 사전 대신 재생성 값 사용, dd: 그때의 사전 설명}"""
+    us_under_load()
+    names = names or {}
+    today = today or dt.datetime.now(KST).date()
+    chk = {t: dict(v) for t, v in (chk or {}).items() if t in set(tickers)}
+    out = {t: v for t, v in (old_under or {}).items() if t in set(tickers)}
     retry = set(retry or ())
-    need = [t for t in tickers if t not in out or not out[t] or t in retry]
-    if not need:
-        return out
     _UNDER_UNSURE.clear(); _UNDER_RETRY.clear()
-    crumb = us_get_crumb()
-    if not crumb:
-        log("[미국] 기초자산: 야후 crumb를 못 받아 종목명만으로 임시 표기합니다(다음 실행 때 다시 조회)")
-        for t in need:
-            out[t] = us_under_any(t, (names or {}).get(t))
-            _UNDER_RETRY.add(t)
-        return out
+    src = collections.Counter()
+    changed_log = []
+    need_y = {}                                   # 야후 조회가 필요한 종목 -> 이유
 
-    samples = []
+    for t in tickers:
+        nm = names.get(t) or ""
+        c = chk.setdefault(t, {})
+        d_name, d_desc = _UD.get(t, ("", ""))
+        age = (today - dt.date.fromisoformat(c["d"])).days if c.get("d") else None
+        due = (c.get("c") is None) or age is None or age >= RECHECK_DAYS
+        if d_desc:
+            if c.get("x") and c.get("dd") != d_desc:      # 사전 설명이 새로 고쳐졌으면 그쪽을 따른다
+                c.pop("x", None); c.pop("dd", None); c["n"] = nm
+            name_changed = bool(nm) and ((d_name and not us_same_family(d_name, nm) and c.get("n") != nm) or (c.get("n") and not us_same_family(c["n"], nm)))
+            if name_changed or c.get("x"):
+                need_y[t] = "변경(이름)" if name_changed else "변경유지"
+            else:
+                out[t] = d_desc; src["사전"] += 1
+                if due:
+                    need_y[t] = "분류확인"
+        else:
+            if t in out and out[t] and t not in retry and not (c.get("n") and nm and not us_same_family(c["n"], nm)):
+                src["기존"] += 1
+                if due:
+                    need_y[t] = "분류확인"
+            else:
+                nn = us_nn_desc(nm, exclude=t)
+                if nn:
+                    out[t] = nn; src["유사"] += 1
+                    if due:
+                        need_y[t] = "분류확인"
+                else:
+                    need_y[t] = "신규"
+        if nm and t not in need_y:
+            c["n"] = nm
 
-    def one(t):
-        try:
-            r = ys_get(f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{t}",
-                       params={"modules": "summaryProfile,fundProfile,assetProfile,topHoldings", "crumb": crumb})
-            if r.status_code != 200:
+    if need_y:
+        crumb = us_get_crumb() if fetch is None else "x"
+        fetch = fetch or (lambda t: us_yahoo_profile(t, crumb))
+        samples = []
+
+        def one(t):
+            try:
+                return t, fetch(t)
+            except Exception:
+                return t, None
+
+        with ThreadPoolExecutor(WORKERS) as ex:
+            results = list(ex.map(one, list(need_y))) if crumb else [(t, None) for t in need_y]
+        for t, prof in results:
+            why = need_y[t]; nm = names.get(t) or ""; c = chk[t]
+            d_desc = _UD.get(t, ("", ""))[1]
+            if prof is None:                                       # 야후 조회 실패: 이름만으로라도 채우고 다음 실행 때 다시 조회
                 _UNDER_RETRY.add(t)
-                return t, us_under_any(t, (names or {}).get(t))
-            res = r.json()["quoteSummary"]["result"][0]
-            summ = (res.get("summaryProfile") or {}).get("longBusinessSummary") or (res.get("assetProfile") or {}).get("longBusinessSummary")
-            cat = (res.get("fundProfile") or {}).get("categoryName")
-            res_txt = us_under_any(t, (names or {}).get(t), cat, summ, res.get("topHoldings") or {})   # 모든 종목에 같은 규칙으로 만든 한글 설명
-            if len(samples) < 12:
-                samples.append(f"  {t}: 분류={cat!r} 설명={(summ or '')[:70]!r} -> {res_txt!r}")
-            return t, res_txt
-        except Exception:
-            _UNDER_RETRY.add(t)
-            return t, us_under_any(t, (names or {}).get(t))
-
-    got = 0
-    with ThreadPoolExecutor(WORKERS) as ex:
-        for t, v in ex.map(one, need):
-            if v is not None:
-                out[t] = v
-                got += 1
-    log(f"[미국] 기초자산 설명 {got}/{len(need)}개 새로 가져옴")
-    for line in samples:
-        log(line)
+                if why in ("신규",) or not out.get(t):
+                    out[t], how = (d_desc, "사전") if d_desc and not why.startswith("변경") else us_under_make(t, nm)
+                    src[how + "(임시)"] += 1
+                continue
+            cat = prof["cat"]
+            cat_changed = bool(c.get("c")) and bool(cat) and cat != c["c"]
+            if why in ("분류확인",) and not cat_changed:
+                c["c"] = cat or c.get("c") or ""; c["d"] = str(today)
+                if nm:
+                    c["n"] = nm
+                continue
+            if why == "분류확인" and cat_changed:
+                why = "변경(분류)"
+            if why == "신규":
+                out[t], how = us_under_make(t, nm, cat, prof["summ"], prof["hold"])
+                src[how] += 1
+            else:                                                  # 이름 또는 야후 분류가 바뀐 종목: 사전 설명이 낡았을 수 있어 새로 만든다
+                new, how = us_under_make(t, nm, cat, prof["summ"], prof["hold"]) if why != "변경유지" else (out.get(t) or us_under_make(t, nm, cat, prof["summ"], prof["hold"])[0], "유지")
+                if d_desc and new != d_desc and why != "변경유지":
+                    changed_log.append(f"{t}({nm[:28]}): 사전 '{d_desc}' -> '{new}' [{why}]")
+                    c["x"] = 1; c["dd"] = d_desc
+                    out[t] = new; src["변경감지"] += 1
+                elif d_desc and why == "변경유지":
+                    out[t] = new
+                elif not d_desc:
+                    out[t] = new
+                    changed_log.append(f"{t}({nm[:28]}): '{old_under.get(t) if old_under else ''}' -> '{new}' [{why}]")
+                else:
+                    out[t] = d_desc
+            c["c"] = cat or c.get("c") or ""; c["d"] = str(today)
+            if nm:
+                c["n"] = nm
+            if len(samples) < 10 and why == "신규":
+                samples.append(f"  {t}: 분류={cat!r} -> {out[t]!r}")
+        for line in samples:
+            log(line)
+    log("[미국] 기초자산 출처: " + ", ".join(f"{k} {v}" for k, v in src.most_common()))
+    if changed_log:
+        log(f"[미국] 기초자산: 이름·분류 변경이 감지되어 다시 만든 {len(changed_log)}개 (사전 확인 후보):")
+        for line in changed_log[:40]:
+            log("  " + line)
     if _UNDER_RETRY:
-        log(f"[미국] 기초자산: 야후 조회 실패 {len(_UNDER_RETRY)}개는 종목명만으로 임시 표기(다음 실행 때 재조회)")
+        log(f"[미국] 기초자산: 야후 조회 실패 {len(_UNDER_RETRY)}개 (다음 실행 때 재조회)")
     if _UNDER_UNSURE:
-        log(f"[미국] 기초자산: 단서가 약해 대체 규칙으로 채운 {len(_UNDER_UNSURE)}개 (규칙 보강 후보):")
+        log(f"[미국] 기초자산: 단서가 약해 대체 규칙으로 채운 {len(_UNDER_UNSURE)}개 (규칙·사전 보강 후보):")
         for line in _UNDER_UNSURE[:40]:
             log("  " + line)
-    return out
+    return out, chk
 
 
 def us_collect_tickers(by_date, intraday):
@@ -1681,13 +1913,16 @@ def build_us(old, args):
 
     try:                                                    # 기초자산 설명 (실패해도 순위 데이터에는 영향 없음)
         prev = (old or {}).get("under") if (old or {}).get("under_v") == UNDER_VERSION else {}   # 추출 규칙이 바뀌었으면 이전 결과는 버림
-        under = us_get_under(sorted(us_collect_tickers(out, intraday)), prev, names, (old or {}).get("under_retry") if (old or {}).get("under_v") == UNDER_VERSION else ())
+        okv = (old or {}).get("under_v") == UNDER_VERSION
+        under, under_chk = us_get_under(sorted(us_collect_tickers(out, intraday)), prev, names, (old or {}).get("under_retry") if okv else (), (old or {}).get("under_chk") if okv else {})
     except Exception as ex:
         log(f"[미국] 기초자산 설명을 가져오지 못했습니다: {type(ex).__name__}: {ex}")
+        traceback.print_exc()
         under = (old or {}).get("under") or {}
+        under_chk = (old or {}).get("under_chk") or {}
 
     return {"dates": dates, "default": dates[0], "cap_default": DEFAULT_FLOOR, "n_listed": int(n_all), "n_leveraged": int(n_ex),
-            "by_date": out, "intraday": intraday, "under": under, "under_retry": sorted(_UNDER_RETRY), "under_v": UNDER_VERSION, "split_fixed": sorted(_SPLIT_FIXED), "split_guess": sorted(_SPLIT_GUESS), "debug": debug}
+            "by_date": out, "intraday": intraday, "under": under, "under_chk": under_chk, "under_retry": sorted(_UNDER_RETRY), "under_v": UNDER_VERSION, "split_fixed": sorted(_SPLIT_FIXED), "split_guess": sorted(_SPLIT_GUESS), "debug": debug}
 
 
 # =====================================================================
