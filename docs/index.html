@@ -88,7 +88,12 @@
     th.rank { width: 28px; } th.tk { width: 68px; } th.px { width: 76px; } th.dv { width: 58px; } th.ret { width: 88px; } th.cap { width: 70px; }
     table.withund th.nm { width: 34%; }
     td.nm { max-width: none; width: auto; min-width: 0; }
-    td.nm .nmt { display: block; overflow: visible; -webkit-line-clamp: unset; overflow-wrap: anywhere; }
+    td.nm .nmt { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; -webkit-line-clamp: var(--lc, 2); overflow-wrap: anywhere; line-height: 1.35; }
+    table.us { --lc: 2; } table.kr { --lc: 1; }                 /* 행 높이 통일: 미국 2줄 / 국내 1줄, 넘치면 클릭해서 펼침 */
+    table.us tbody td { height: 56px; } table.kr tbody td { height: 40px; }
+    td.nm.more, td.nm.more .nmt { cursor: pointer; }
+    .card tr.open td { height: auto; }
+    .card tr.open td.nm .nmt { display: block; -webkit-line-clamp: unset; overflow: visible; }
   }
   .mmeta { display: none; }
   @media (max-width: 640px) {                                   /* 모바일: 표를 카드형 목록으로 */
@@ -276,7 +281,7 @@
   function makeTable(rows, v) {
     var max = 0;
     rows.forEach(function (r) { max = Math.max(max, Math.abs(r.ret)); });
-    var t = el("table"), head = el("tr"), ph = priceHeads(v); if (v.showUnder) t.className = "withund";
+    var t = el("table"), head = el("tr"), ph = priceHeads(v); t.className = (v.isUS ? "us" : "kr") + (v.showUnder ? " withund" : "");
     [["#", "rank"], ["티커", "tk"], ["종목명", "nm"]].concat(v.showUnder ? [[retHead(v), "num ret"], ["기초자산", "und"]] : [].concat([[ph[0], "num px"], [ph[1], "num px"]])
       .concat(v.isUS ? [[divHead(v), "num dv"]] : [])
       .concat([[retHead(v), "num ret"]])
@@ -412,6 +417,7 @@
 
     grid.appendChild(card("상위 10", "var(--up)", v.top, v));
     grid.appendChild(card("하위 10", "var(--down)", v.worst, v));
+    afterLayout();
 
     var N = [];
     N.push("정규장 종가 기준(기준일 휴장 시 그 이전 마지막 거래일 종가 기준). 비교 시점 변경 시 기준일 자동 변환");
@@ -437,6 +443,37 @@
       li.appendChild(ul); notes.appendChild(li);
     });
   }
+
+  // 행 높이 통일(PC): 넘치는 종목명은 클릭해서 펼치고, 펼치면 상위·하위의 같은 순위 행 높이를 맞춘다
+  function afterLayout() {
+    var pc = window.innerWidth >= 641;
+    document.querySelectorAll("#grid td.nm").forEach(function (td) {
+      var n = td.querySelector(".nmt"), open = td.parentNode.classList.contains("open");
+      if (!n || open) return;
+      td.classList.toggle("more", pc && n.scrollHeight > n.clientHeight + 1);
+    });
+    syncRows();
+  }
+  function syncRows() {
+    var ts = document.querySelectorAll("#grid table");
+    if (ts.length < 2) return;
+    var a = ts[0].tBodies[0].rows, b = ts[1].tBodies[0].rows;
+    for (var i = 0; i < Math.min(a.length, b.length); i++) { a[i].style.height = ""; b[i].style.height = ""; }
+    if (window.innerWidth < 641) return;
+    for (var j = 0; j < Math.min(a.length, b.length); j++) {
+      var h = Math.max(a[j].offsetHeight, b[j].offsetHeight);
+      a[j].style.height = h + "px"; b[j].style.height = h + "px";
+    }
+  }
+  document.addEventListener("click", function (e) {
+    var td = e.target.closest ? e.target.closest("#grid td.nm") : null;
+    if (!td || window.innerWidth < 641) return;
+    var tr = td.parentNode;
+    if (!tr.classList.contains("open") && !td.classList.contains("more")) return;
+    tr.classList.toggle("open");
+    if (!tr.classList.contains("open")) afterLayout(); else syncRows();
+  });
+  var _rz; window.addEventListener("resize", function () { clearTimeout(_rz); _rz = setTimeout(afterLayout, 150); });
 
   function todayKST() {                                      // 내려받는 오늘의 한국 날짜 YYMMDD (PC 시간대와 무관)
     var p = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Seoul", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
