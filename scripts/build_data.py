@@ -930,7 +930,7 @@ def us_download(symbols):
 # ---------------------------------------------------------------------
 # 기초자산(추종지수) 짧은 설명: 야후 펀드 설명에서 지수 이름을 뽑아 영어 그대로 25자 이내로 줄인다 (AI 사용 안 함)
 # ---------------------------------------------------------------------
-UNDER_VERSION = 6            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
+UNDER_VERSION = 7            # 추출 규칙을 바꾸면 올린다 -> 저장된 이전 결과를 버리고 다시 받는다
 
 # 야후 분류(모닝스타 기준) 이름에서 자산 종류를 붙이는 규칙. 위에서부터 먼저 맞는 것을 쓴다
 _ASSET_RULES = [
@@ -1023,6 +1023,8 @@ _K_REGION = [
     (r"latin america|latam", "중남미"), (r"asean", "아세안"), (r"asia|pacific", "아시아·태평양"),
     (r"global|world(?:wide)?|\bacwi\b", "글로벌"),
     (r"\bu\.?s\.?a?\b|united states|america|s&p ?(?:500|400|600|1500)|nasdaq|russell|dow jones|\bdjia\b|wilshire|\bcrsp\b", "미국"),
+    (r"austria", "오스트리아"), (r"kuwait", "쿠웨이트"), (r"africa", "아프리카"), (r"\bbic\b", "브라질·인도·중국"), (r"kokusai", "선진국(일본 제외)"),
+    (r"one belt one road", "일대일로 국가"), (r"chinext", "중국 차이넥스트"), (r"developing markets", "신흥국"),
 ]
 _K_SECTOR = [
     (r"cyber", "사이버보안"), (r"semiconductor|\bchips?\b|\bsmh\b", "반도체"), (r"software|saas", "소프트웨어"), (r"cloud", "클라우드"),
@@ -1044,10 +1046,24 @@ _K_SECTOR = [
     (r"timber|forest|lumber", "목재·산림"), (r"travel|leisure|hotel|cruise", "여행·레저"), (r"photonic|optic|\blyte\b", "포토닉스"),
     (r"\bspace\b", "우주"), (r"drone", "드론"), (r"3d print|additive", "3D프린팅"), (r"metaverse", "메타버스"), (r"cannabis", "대마"),
     (r"carbon (?:credit|allowance|emission)|carbon strategy|global carbon", "탄소배출권"), (r"remote work|work from home|\bwfh\b", "원격근무"),
-    (r"memory|\bdram\b|\bnand\b", "메모리 반도체"), (r"mlcc|electronic components", "전자부품"), (r"mag(?:nificent)? ?7", "매그니피센트7"),
+    (r"memory|\bdram\b|\bnand\b", "메모리 반도체"), (r"mlcc|electronic components", "전자부품"), (r"mag(?:nificent)? ?(?:7|seven)", "매그니피센트7"),
     (r"closed[- ]end", "폐쇄형 펀드"), (r"small modular|reactor", "소형모듈원전(SMR)"),
     (r"nasdaq[- ]?100|\bqqq", "나스닥100"), (r"\binnovation\b|disruptive", "혁신 기업"),
     (r"\btech(?:nology)?\b|\binformation tech", "기술"),
+    (r"future security|kensho future security|homeland security|defense tech", "미래 안보·방산 기술"),
+    (r"\bnextg\b|\b5g\b|next[- ]?gen(?:eration)? (?:wireless|network|telecom)", "차세대 통신(5G)"),
+    (r"harvest|cannabis|marijuana|\bmj\b", "대마·칸나비스"),
+    (r"trenchless|underground (?:construction|infrastructure)", "지하 인프라 시공"),
+    (r"smart mobility", "스마트 모빌리티"), (r"intelligent structures", "스마트 인프라"), (r"final frontiers", "우주·심해 개척"), (r"new economies", "신경제"),
+    (r"pet care", "반려동물"), (r"oncology", "항암"), (r"autism", "자폐 관련 헬스케어"), (r"psychedelic", "환각제 치료제"), (r"nanotech", "나노기술"),
+    (r"digital payments?|fintech|payments", "디지털 결제"), (r"disrupt(?:ors?|ive|ion)", "혁신 기술"), (r"transformat(?:ive|ional|ion)", "혁신 기술"),
+    (r"connectivity|next gen(?:eration)?", "차세대 연결"), (r"exponential|future of|engineering the future|intelligent machines", "미래 기술"),
+    (r"warfare", "미래 전쟁(방산)"), (r"electrification", "전력화"), (r"environmental services|environment", "환경 서비스"),
+    (r"\bbdc\b|business development", "BDC(기업대출)"), (r"private equity|alternative asset manager", "상장 사모·대체투자"), (r"capital markets", "자본시장"),
+    (r"\bipo\b", "IPO"), (r"\bspac\b", "SPAC"), (r"buy-?back", "자사주 매입"), (r"free cash flow|\bfcf\b", "잉여현금흐름"),
+    (r"women|female", "여성 리더십"), (r"christian|faith|biblical", "기독교 가치"), (r"real assets|hard assets|inflation beneficiaries|inflation focused", "실물자산·인플레이션"),
+    (r"social sentiment", "소셜 센티먼트"), (r"consumption|consumer brands?", "소비"), (r"quantitative|\bquant\b", "퀀트"), (r"data and digital|exponential data|\bdata\b", "데이터"),
+    (r"knowledge leaders|r&d leaders", "지식·연구개발 리더"), (r"\bleaders\b", "리더 기업"), (r"contrarian", "역발상"), (r"texas", "텍사스 기업"),
 ]
 _K_CAP = [(r"total (?:stock )?market|broad market|wilshire 5000|total us", "전체 시장"), (r"small[- ]?(?:&|and|/)?[- ]?mid|\bsmid\b|small/mid", "중소형"), (r"mega[- ]?cap", "초대형"), (r"large[- ]?cap|\blarge\b|\bs&p 500\b", "대형"),
           (r"mid[- ]?cap|\bmid\b|s&p (?:400|midcap)", "중형"), (r"small[- ]?cap|\bsmall(?! modular)\b|micro[- ]?cap|russell 2000|s&p 600", "소형")]
@@ -1063,10 +1079,10 @@ _K_COMM = [(r"electric vehicle metals|battery metals|ev metals", "배터리 금�
            (r"wheat|corn|soybean|sugar|coffee|cocoa|cotton|livestock|agricultur|grains?", "농산물"), (r"industrial metals|base metals", "산업금속"),
            (r"precious metals", "귀금속"), (r"carbon", "탄소배출권"), (r"lumber", "목재"), (r"energy (?:commodit|futures)", "에너지 원자재")]
 _K_STRAT = [
-    (r"covered[- ]call|buy-?write|\bcc\b", "커버드콜"), (r"option income|options? premium|premium income|income strategy|yieldmax|yield ?boost|0dte|put[- ]write|growth (?:&|and) income|high income|boosted income|enhanced income|yield premium|target income|income boost|defined income", "옵션 인컴"),
-    (r"buffer|defined outcome|floor|accelerat", "버퍼 전략"), (r"managed futures|trend|systematic", "매니지드 퓨처스"),
+    (r"covered[- ]call|buy-?write|\bcc\b", "커버드콜"), (r"option income|options? premium|premium income|income strategy|yieldmax|yield ?boost|0dte|put[- ]write|growth (?:&|and) income|high income|boosted income|enhanced income|yield prem(?:ium)?|target income|income boost|defined income", "옵션 인컴"),
+    (r"buffer|defined (?:outcome|protection|volatility|risk)|structured (?:outcome|alt)|alt(?:ernative)? protection|swan sos|managed (?:risk|volatility)|drawdown|collar(?:ed)?|downside protect|floor|accelerat", "버퍼 전략"), (r"managed futures|trend|systematic", "매니지드 퓨처스"),
     (r"long[/ -]short|market neutral", "롱숏"), (r"stacked|return stacked", "스택드 전략"), (r"risk parity", "리스크패리티"),
-    (r"tactical|rotation", "전술적 운용"), (r"currency[- ]hedged|fx[- ]hedged|(?:usd|dollar|euro|yen|eur|jpy)[- ]hedged|hedged (?:to|into) (?:usd|dollar)|adr ?hedged", "환헤지"),
+    (r"hedged equity|equity hedge", "헤지 전략"), (r"tactical|rotation", "전술적 운용"), (r"currency[- ]hedged|fx[- ]hedged|(?:usd|dollar|euro|yen|eur|jpy)[- ]hedged|hedged (?:to|into) (?:usd|dollar)|adr ?hedged", "환헤지"),
     (r"autocallable", "오토콜러블"), (r"tail risk|\btail\b", "테일리스크 헤지"),
 ]
 
@@ -1126,7 +1142,7 @@ _K_BOND_DUR = [(r"extended duration|25\s+year|zero[- ]coupon|strips|30[- ]year",
                (r"0-3 year|1-3 year|short[- ]term|short duration|\bshort\b|1-5|0-5", "단기"),
                (r"long[- ]term|long duration|20\+|20-year|20 year|twenty year|15\+?\s+year|10\+|25\+|\blong\b", "장기"),
                (r"intermediate|7-10|3-7|5-10|5-year|7-year|10-year|mid[- ]term", "중기")]
-_K_BOND_BODY = [(r"convertible", "전환사채"), (r"tax[- ]exempt", "지방채"), (r"bank loan|senior loan|leveraged loan", "선순위 대출"), (r"\bclo\b", "CLO"),
+_K_BOND_BODY = [(r"cmbs|\babs\b|asset[- ]backed", "자산유동화채"), (r"money market|prime money|reserve|sofr|\bbox\b", "단기 머니마켓"), (r"convertible", "전환사채"), (r"tax[- ]exempt", "지방채"), (r"bank loan|senior loan|leveraged loan", "선순위 대출"), (r"\bclo\b", "CLO"),
                 (r"mortgage|\bmbs\b|securitized", "모기지채"), (r"\btips\b|inflation", "물가연동채"), (r"muni", "지방채"),
                 (r"high[- ]yield|junk", "하이일드채"), (r"floating|floater|variable rate", "변동금리채"),
                 (r"corporate|investment[- ]grade|\bcredit\b", "회사채"), (r"treasur|government|\bgovt\b|t-bill", "국채"),
@@ -1144,7 +1160,7 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
         strat = ["커버드콜" if "covered call" in summ else "옵션 인컴"]
     sfx = _k_suffix(n, summ, strat)
     region = _k_first(_K_REGION, n)
-    exchina = bool(re.search(r"\bex[- ]?china\b|china ex", n))
+    exchina = bool(re.search(r"\bex[- ]?china\b|china ex(?![- ]state)", n))
     if exchina and region == "중국":
         region = "신흥국" if "emerging" in n else ""
     rtxt = (region + " (중국 제외)" if region else "중국 제외") if exchina else region
@@ -1167,6 +1183,8 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
         if not strat and re.search(r"income|premium|yield|covered|option", n):
             strat = ["옵션 인컴"]; sfx = _k_suffix(n, summ, strat)
         base = "가상자산 바스켓" if (len(coins) >= 2 or not coins) else coins[0]
+        if coins and re.search(r"s&p 500|equity|stocks?\b|treasur|bond|\bgold\b", n) and re.search(r"\d+/\d+|\band\b|\+|plus|stacked", n):
+            return ("미국 주식 + " + coins[0] + " 혼합 전략" + sfx).strip()
         fut = re.search(r"future", n) or (re.search(r"futures contracts", summ) and not re.search(r"directly holds|physical|spot", summ))
         kind = " 선물" if (fut or (re.search(r"\bstrategy\b", n) and not strat)) else ("" if strat else " 현물")
         return (base + kind + sfx).strip()
@@ -1179,7 +1197,7 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
         return ("미국 주식 변동성" + (f" {term}" if term else "") + "(VIX 선물)" + sfx).strip()
 
     # 3) 채권
-    bondy = bool(re.search(r"bond|treasur|t-bill|fixed income|municipal|\bmuni\b|aggregate|\bcredit\b|\btips\b|inflation[- ]protect|floating rate|mortgage|\bmbs\b|\bclo\b|loan|debt|securitized|high yield|junk|convertible|preferred|\bgovt\b|government|duration|inflation[- ]linked|ladder|tax[- ]exempt|strips|zero coupon", n))
+    bondy = bool(re.search(r"bond|treasur|t-bill|fixed income|municipal|\bmuni\b|aggregate|\bcredit\b|\btips\b|inflation[- ]protect|floating rate|mortgage|\bmbs\b|\bclo\b|loan|debt|securitized|high yield|junk|convertible|preferred|\bgovt\b|government|duration|inflation[- ]linked|ladder|tax[- ]exempt|strips|zero coupon|cmbs|\babs\b|asset[- ]backed|money market|sofr|investment[- ]grade|corporate|core plus|core bond|short maturity|multi-sector|(?:flexible|strategic|opportunistic|ultra[- ]short|short[- ]term|diversified|total return) (?:income|return)|ultra-?short", n))
     if not bondy and cat:
         bondy = us_asset_class(category) in ("Bond", "Preferred")
     if bondy and not re.search(r"equity|stock|dividend|reit|real estate|\bacwi\b|commodit|gold|crude|crypto|currency", n):
@@ -1222,6 +1240,8 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
     # 5) 멀티에셋·대안·통화
     if re.search(r"multi[- ]?asset|allocation|balanced|60/40|target (?:date|risk)|\bmoderate\b|\baggressive\b|\bconservative\b|stacked", n) or cat.startswith("allocation") or cat in ("global allocation", "tactical allocation", "multi-asset"):
         return (((region + " ") if region else "") + ("멀티에셋" if re.search(r"multi|stacked", n) else "자산배분") + _k_suffix(n, summ, [x for x in strat if x != "스택드 전략"])).strip()
+    if re.search(r"merger|arbitrage|event[- ]driven|hedge (?:fund )?(?:replication|multi)|multi[- ]strategy|absolute return", n):
+        return ("M&A 차익거래" if re.search(r"merger|arbitrage", n) else "이벤트 드리븐" if "event" in n else "절대수익" if "absolute" in n else "멀티전략 헤지펀드") + (" 액티브" if re.search(r"\bactive\b", n) else "")
     if re.search(r"managed futures|long[/ -]short|market neutral|trend|global macro|\bmacro\b", n) or cat in ("managed futures", "long-short equity", "market neutral", "multistrategy", "systematic trend"):
         lab = "글로벌 매크로" if re.search(r"macro", n) else ("매니지드 퓨처스" if re.search(r"managed futures|trend", n) or cat in ("managed futures", "systematic trend") else ("시장중립" if "neutral" in n else "롱숏"))
         return (lab + _k_suffix(n, summ, [x for x in strat if x not in ("매니지드 퓨처스", "롱숏", "전술적 운용")])).strip()
@@ -1241,7 +1261,7 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
         hit = _K_CATEGORY.get(cat)
         if not hit and strat:
             tok = [w for w in re.findall(r"\b[A-Z]{2,5}\b", name or "") if w not in ("ETF", "USD", "ETN", "ESG", "REIT", "NYSE", "FUND", "LLC", "PLUS", "ARCA")]
-            return ((tok[-1] + " " if tok else "") + ("주식 " if not tok else "") + " ".join(strat) + (" 액티브" if sfx.endswith("액티브") else "")).strip()
+            return ((tok[-1] + " " if tok else "") + (("미국 " if "버퍼 전략" in strat else "") + "주식 " if not tok else "") + " ".join(strat) + (" 액티브" if sfx.endswith("액티브") else "")).strip()
         if not hit:
             return ""
         reg, body, kind = hit
@@ -1270,6 +1290,125 @@ def us_under_ko(name, category=None, summary=None, holdings=None):
 
 
 
+# 모닝스타 분류(야후 categoryName)를 한글로: 이름에 단서가 없을 때 쓴다. 위에서부터 먼저 맞는 것
+_K_MSTAR = [
+    (r"^(?:large|mid-cap|small|mid|large-cap)\b.*\b(?:blend|value|growth)", None),   # 아래에서 따로 처리
+    (r"derivative income|options? trading", "미국 주식 옵션 인컴"),
+    (r"defined outcome|equity hedged|equity-hedged|hedged equity|volatility hedged", "미국 주식 버퍼·헤지 전략"),
+    (r"long-short equity|long/short", "주식 롱숏"), (r"market neutral", "시장중립"), (r"event[- ]driven", "이벤트 드리븐"), (r"multistrategy|multi-strategy", "멀티전략"),
+    (r"systematic trend|managed futures", "매니지드 퓨처스"), (r"macro trading|global macro", "글로벌 매크로"), (r"trading--inverse|trading--leveraged", "레버리지·인버스"),
+    (r"trading--volatility|^volatility", "변동성"), (r"digital assets|crypto", "가상자산"),
+    (r"target[- ]date|retirement income", "타깃데이트(생애주기) 자산배분"), (r"allocation--(\d+%)", "자산배분"), (r"global allocation|world allocation|tactical allocation|moderate allocation|conservative allocation|aggressive allocation|flexible allocation", "자산배분"),
+    (r"^allocation|multi-?asset|multialternative|alternative", "멀티에셋·대안"),
+    (r"commodities? broad|commodit.*basket", "원자재 종합"), (r"commodities? agriculture", "농산물"), (r"commodities? energy", "에너지 원자재"),
+    (r"commodities? precious|gold|silver", "귀금속"), (r"commodities? industrial|base metals", "산업금속"), (r"commodit", "원자재"),
+    (r"currency|foreign exchange|fx\b", "통화"),
+    (r"money market|prime money|government money", "단기 머니마켓"), (r"ultrashort bond|ultra-short bond", "초단기채"),
+    (r"inflation[- ]protect|tips", "미국 물가연동채"), (r"muni", "미국 지방채"), (r"preferred", "미국 우선주"), (r"convertible", "전환사채"),
+    (r"bank loan|floating rate", "선순위 대출·변동금리채"), (r"high yield|high-yield", "하이일드채"), (r"emerging[- ]markets? bond|emerging markets local", "신흥국 채권"),
+    (r"corporate bond|credit", "회사채"), (r"long government|long-term government", "미국 장기 국채"), (r"intermediate government", "미국 중기 국채"), (r"short government", "미국 단기 국채"),
+    (r"long[- ]term bond|long bond", "장기채"), (r"intermediate core|core-plus|core plus|intermediate-term bond|total bond", "미국 종합채권"), (r"short-term bond|short bond", "단기채"),
+    (r"multisector|nontraditional|world bond|global bond|international bond|target maturity|government", "멀티섹터·글로벌 채권"), (r"\bbond\b|fixed income", "채권"),
+    (r"foreign large|foreign small|foreign/small|international|developed markets|europe|japan|pacific|asia|china|india|latin|diversified emerging|emerging markets|miscellaneous region|world (?:large|small)|global", "REGION"),
+    (r"technology|communications", "기술·통신 주식"), (r"health", "헬스케어 주식"), (r"financial", "금융 주식"), (r"real estate", "부동산 주식"), (r"utilit", "유틸리티 주식"),
+    (r"energy|natural resources|infrastructure", "에너지·자원 주식"), (r"precious metals|materials|basic materials", "소재·귀금속 주식"), (r"industrial", "산업재 주식"),
+    (r"consumer cyclical|consumer defensive|consumer", "소비재 주식"), (r"miscellaneous sector|equity", "주식"),
+]
+_K_MSTAR_REGION = [(r"europe", "유럽"), (r"japan", "일본"), (r"china|greater china", "중국"), (r"india", "인도"), (r"latin", "중남미"), (r"pacific|asia", "아시아·태평양"),
+                   (r"diversified emerging|emerging markets", "신흥국"), (r"foreign|international|developed markets|miscellaneous region", "선진국(미국 제외)"), (r"world|global", "글로벌")]
+_K_SIZE = {"large": "대형", "mid": "중형", "small": "소형"}
+_K_STY = {"blend": "블렌드", "value": "가치", "growth": "성장"}
+_K_YSECTOR = {"technology": "기술", "healthcare": "헬스케어", "financial_services": "금융", "financials": "금융", "energy": "에너지", "utilities": "유틸리티", "industrials": "산업재",
+              "realestate": "부동산", "real_estate": "부동산", "consumer_cyclical": "경기소비재", "consumer_defensive": "필수소비재", "basic_materials": "소재",
+              "communication_services": "통신·미디어"}
+
+
+def _k_from_mstar(category):
+    c = re.sub(r"\s+", " ", (category or "")).strip().lower()
+    if not c:
+        return ""
+    m = re.match(r"^(large|mid|small)(?:-cap)?\b.*?\b(blend|value|growth)", c)
+    if m and "equity" not in c.split("--")[0]:
+        return "미국 " + _K_SIZE[m.group(1)] + ("주" if m.group(2) == "blend" else " " + _K_STY[m.group(2)] + "주")
+    for pat, lab in _K_MSTAR:
+        if lab is None:
+            continue
+        if re.search(pat, c):
+            if lab == "REGION":
+                reg = _k_first(_K_MSTAR_REGION, c)
+                kind = "주식" if "bond" not in c else "채권"
+                small = "중소형 " if re.search(r"small|mid", c) else ""
+                return ((reg + " " if reg else "") + small + kind).strip()
+            return lab
+    return ""
+
+
+def _k_from_holdings(h):
+    """야후 구성종목 정보로: 업종 비중이 한쪽으로 쏠렸으면 그 업종, 아니면 상위 보유 종목"""
+    try:
+        sw = {}
+        for d in (h.get("sectorWeightings") or []):
+            for k, v in d.items():
+                sw[k] = float(v)
+        if sw:
+            k, v = max(sw.items(), key=lambda kv: kv[1])
+            if v >= 0.35 and k in _K_YSECTOR:
+                return _K_YSECTOR[k] + " 업종 중심 주식"
+        tops = [x.get("symbol") for x in (h.get("holdings") or []) if x.get("symbol")][:3]
+        stock = float(h.get("stockPosition") or 0)
+        bond = float(h.get("bondPosition") or 0)
+        if bond >= 0.6:
+            return "채권" + (f" (상위 {'·'.join(tops)})" if tops else "")
+        if stock >= 0.5 and tops:
+            return f"분산 주식 (상위 {'·'.join(tops)})"
+        if stock >= 0.5:
+            return "분산 주식"
+    except Exception:
+        pass
+    return ""
+
+
+
+_UNDER_UNSURE = []      # 단서가 약해 마지막 대체 규칙으로 채운 종목 (실행 기록에 남겨 규칙 보강에 쓴다)
+_UNDER_RETRY = set()    # 야후 조회에 실패해 종목명만으로 임시 표기한 종목 (다음 실행 때 다시 조회)
+
+
+def us_under_any(t, name, category=None, summary=None, holdings=None):
+    """빈칸이 나오지 않도록 단계별로 채운다: ①종목명·분류·설명문 규칙 ②모닝스타 분류 번역 ③구성종목(업종 쏠림·상위 보유) ④설명문 앞부분 ⑤자산 종류"""
+    r = us_under_ko(name, category, summary, holdings)
+    if r:
+        return r
+    sfx = " 액티브" if re.search(r"\bactive\b|actively", (name or "").lower()) else ""
+    r = _k_from_mstar(category)
+    if r:
+        return r + sfx
+    r = _k_from_holdings(holdings or {})
+    if r:
+        _UNDER_UNSURE.append(f"{t}({(name or '')[:30]}) -> {r}")
+        return r + sfx
+    if summary:
+        head = " ".join(re.split(r"(?<=[.!?])\s+", summary.strip())[:2])[:400]
+        r = us_under_ko(head, category, "", holdings)
+        if r:
+            _UNDER_UNSURE.append(f"{t}({(name or '')[:30]}) -> {r}")
+            return r + sfx
+    ac = us_asset_class(category, holdings) or ""
+    if not ac:
+        for pat, lab in _NAME_RULES:
+            if re.search(pat, (name or "").lower()):
+                ac = lab
+                break
+    lab = {"Equity": "주식", "Bond": "채권", "Commodity": "원자재", "Crypto": "가상자산", "Option Income": "옵션 인컴", "Volatility": "변동성", "Preferred": "우선주"}.get(ac)
+    nm = (name or "").lower()
+    if not lab and re.search(r"income|dividend|yield", nm):
+        lab = "인컴형 혼합 운용"
+    if not lab and re.search(r"alternative|absolute return|hedge|multi|dynamic|tactical|strategy|alpha|target range", nm):
+        lab = "액티브 멀티전략"
+    r = (lab or "주식") + sfx
+    _UNDER_UNSURE.append(f"{t}({(name or '')[:30]}) -> {r}  [최후 표기]")
+    return r
+
+
 def us_under_text(summary, category=None, holdings=None, name=None):
     """'야후 분류 (자산 종류)' 형식의 일관된 표기. 예: Technology (Equity), Long Government (Bond). 분류가 없으면 빈 문자열.
     설명에 actively managed가 있으면 ', Active'를 덧붙인다"""
@@ -1282,15 +1421,20 @@ def us_under_text(summary, category=None, holdings=None, name=None):
     return f"{cat} ({', '.join(parts)})" if parts else cat
 
 
-def us_get_under(tickers, old_under, names=None):
+def us_get_under(tickers, old_under, names=None, retry=()):
     """{티커: 기초자산 짧은 설명}. 이미 조회한 종목은 그대로 쓰고(old_under), 새 종목만 야후에서 받는다. 실패는 다음 실행 때 다시 시도"""
     out = dict(old_under or {})
-    need = [t for t in tickers if t not in out]
+    retry = set(retry or ())
+    need = [t for t in tickers if t not in out or not out[t] or t in retry]
     if not need:
         return out
+    _UNDER_UNSURE.clear(); _UNDER_RETRY.clear()
     crumb = us_get_crumb()
     if not crumb:
-        log("[미국] 기초자산: 야후 crumb를 못 받아 이번에는 건너뜁니다")
+        log("[미국] 기초자산: 야후 crumb를 못 받아 종목명만으로 임시 표기합니다(다음 실행 때 다시 조회)")
+        for t in need:
+            out[t] = us_under_any(t, (names or {}).get(t))
+            _UNDER_RETRY.add(t)
         return out
 
     samples = []
@@ -1300,16 +1444,18 @@ def us_get_under(tickers, old_under, names=None):
             r = ys_get(f"https://query1.finance.yahoo.com/v10/finance/quoteSummary/{t}",
                        params={"modules": "summaryProfile,fundProfile,assetProfile,topHoldings", "crumb": crumb})
             if r.status_code != 200:
-                return t, None
+                _UNDER_RETRY.add(t)
+                return t, us_under_any(t, (names or {}).get(t))
             res = r.json()["quoteSummary"]["result"][0]
             summ = (res.get("summaryProfile") or {}).get("longBusinessSummary") or (res.get("assetProfile") or {}).get("longBusinessSummary")
             cat = (res.get("fundProfile") or {}).get("categoryName")
-            res_txt = us_under_ko((names or {}).get(t), cat, summ, res.get("topHoldings") or {})   # 모든 종목에 같은 규칙으로 만든 한글 설명
+            res_txt = us_under_any(t, (names or {}).get(t), cat, summ, res.get("topHoldings") or {})   # 모든 종목에 같은 규칙으로 만든 한글 설명
             if len(samples) < 12:
                 samples.append(f"  {t}: 분류={cat!r} 설명={(summ or '')[:70]!r} -> {res_txt!r}")
             return t, res_txt
         except Exception:
-            return t, None
+            _UNDER_RETRY.add(t)
+            return t, us_under_any(t, (names or {}).get(t))
 
     got = 0
     with ThreadPoolExecutor(WORKERS) as ex:
@@ -1320,6 +1466,12 @@ def us_get_under(tickers, old_under, names=None):
     log(f"[미국] 기초자산 설명 {got}/{len(need)}개 새로 가져옴")
     for line in samples:
         log(line)
+    if _UNDER_RETRY:
+        log(f"[미국] 기초자산: 야후 조회 실패 {len(_UNDER_RETRY)}개는 종목명만으로 임시 표기(다음 실행 때 재조회)")
+    if _UNDER_UNSURE:
+        log(f"[미국] 기초자산: 단서가 약해 대체 규칙으로 채운 {len(_UNDER_UNSURE)}개 (규칙 보강 후보):")
+        for line in _UNDER_UNSURE[:40]:
+            log("  " + line)
     return out
 
 
@@ -1529,13 +1681,13 @@ def build_us(old, args):
 
     try:                                                    # 기초자산 설명 (실패해도 순위 데이터에는 영향 없음)
         prev = (old or {}).get("under") if (old or {}).get("under_v") == UNDER_VERSION else {}   # 추출 규칙이 바뀌었으면 이전 결과는 버림
-        under = us_get_under(sorted(us_collect_tickers(out, intraday)), prev, names)
+        under = us_get_under(sorted(us_collect_tickers(out, intraday)), prev, names, (old or {}).get("under_retry") if (old or {}).get("under_v") == UNDER_VERSION else ())
     except Exception as ex:
         log(f"[미국] 기초자산 설명을 가져오지 못했습니다: {type(ex).__name__}: {ex}")
         under = (old or {}).get("under") or {}
 
     return {"dates": dates, "default": dates[0], "cap_default": DEFAULT_FLOOR, "n_listed": int(n_all), "n_leveraged": int(n_ex),
-            "by_date": out, "intraday": intraday, "under": under, "under_v": UNDER_VERSION, "split_fixed": sorted(_SPLIT_FIXED), "split_guess": sorted(_SPLIT_GUESS), "debug": debug}
+            "by_date": out, "intraday": intraday, "under": under, "under_retry": sorted(_UNDER_RETRY), "under_v": UNDER_VERSION, "split_fixed": sorted(_SPLIT_FIXED), "split_guess": sorted(_SPLIT_GUESS), "debug": debug}
 
 
 # =====================================================================
